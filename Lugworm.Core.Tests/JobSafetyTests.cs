@@ -40,6 +40,35 @@ public class JobSafetyTests
         Assert.Equal(JobSafety.RemotePath(null), JobSafety.RemotePath("print"));
     }
 
+    // ---- IsActiveJobFile --------------------------------------------------------
+
+    /// <summary>An upload to the remote path of the running job would overwrite the file
+    /// the firmware is reading; the Files component's move/delete refusal uses the same rule.</summary>
+    [Theory]
+    [InlineData(MachineStatus.Processing, "0:/gcodes/part.gcode", true)]
+    [InlineData(MachineStatus.Paused, "0:/gcodes/part.gcode", true)]
+    [InlineData(MachineStatus.Simulating, "0:/gcodes/part.gcode", true)]
+    [InlineData(MachineStatus.Processing, "0:/gcodes/PART.gcode", true)]
+    [InlineData(MachineStatus.Processing, "0:/gcodes/other.gcode", false)]
+    [InlineData(MachineStatus.Idle, "0:/gcodes/part.gcode", false)]
+    public void IsActiveJobFile_MatchesTheRunningJobOnly(MachineStatus status, string path, bool expected)
+    {
+        var snap = new ObjectModelSnapshot
+        {
+            Status = status,
+            Job = new JobState { FileName = " " + JobSafety.RemotePath("part") + " " },
+        };
+        Assert.Equal(expected, JobSafety.IsActiveJobFile(snap, path));
+    }
+
+    [Fact]
+    public void IsActiveJobFile_NoJobOrSnapshot_IsFalse()
+    {
+        Assert.False(JobSafety.IsActiveJobFile(null, "0:/gcodes/part.gcode"));
+        Assert.False(JobSafety.IsActiveJobFile(
+            new ObjectModelSnapshot { Status = MachineStatus.Processing }, "0:/gcodes/part.gcode"));
+    }
+
     // ---- StateGate.RefuseJobControl ---------------------------------------------
 
     [Fact]
@@ -121,6 +150,29 @@ public class JobSafetyTests
             profileError: null));
         Assert.Contains("changed since validation", ex.Message);
         Assert.Empty(fake.Requests);
+    }
+
+    /// <summary>Maintainer decision 2026-12-10: the board's M669 differing from the robot
+    /// definition (here A max 319.1 on the board, 295 in the definition, and other arm
+    /// lengths) only warns on the component; it never refuses upload/start.</summary>
+    [Fact]
+    public async Task EnsureFirmwareSafe_KinematicsMismatch_DoesNotRefuse()
+    {
+        var fake = new FakeDuet();
+        fake.On("rr_connect", FakeDuet.Json(
+            "{\"err\":0,\"sessionTimeout\":8000,\"boardType\":\"duetwifi102\",\"sessionKey\":12345,\"apiLevel\":1}"));
+        fake.On("rr_model", FakeDuet.Json("{\"key\":\"state\",\"flags\":\"vn\",\"result\":{\"status\":\"idle\"}}"));
+        using var client = Make(fake);
+        await client.ConnectAsync(CancellationToken.None);
+        var lim = Lim();
+        lim.J1Max = 295;
+        lim.L1 = 500;
+        Assert.NotEmpty(FirmwareLimitCheck.CompareKinematics(client.Kinematics!, lim));
+
+        JobSafety.EnsureFirmwareSafe(Fresh(), client, lim, RobotMechanism.Scara,
+            sessionConfiguration: new ArmConfiguration(0, 0),
+            validatedConfiguration: new ArmConfiguration(0, 0),
+            profileError: null);
     }
 
     // ---- CheckMotionAtGateAsync -------------------------------------------------

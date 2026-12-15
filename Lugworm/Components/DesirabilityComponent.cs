@@ -264,7 +264,7 @@ namespace Lugworm.Components
             catch (Exception ex)
             { AddRuntimeMessage(GH_RuntimeMessageLevel.Error, ex.Message); return null; }
 
-            res.Report = DesirabilityOptimizer.Report(res.Opt, res.Models, res.Goals, res.Priors);
+            res.Report = DesirabilityOptimizer.Report(res.Opt, res.Models, res.Goals, res.Priors, lo, hi);
             res.Info = $"D={res.Opt.DOverall:0.000}  ({res.Models.Count} responses, {m0.FactorCount} factors, grid {grid}/dim + Nelder-Mead)";
             if (res.Opt.Notes.Length > 0)
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, res.Opt.Notes);
@@ -381,11 +381,14 @@ namespace Lugworm.Components
 
         // ---- background export (AUD-PERF-001) -----------------------------------
 
-        readonly BackgroundFileWork<string> _reportWriter = new("report export");
+        // write-only: a finished export must not run the optimisation a second time
+        readonly BackgroundFileWork<string> _reportWriter = new("report export", writeOnly: true);
 
-        /// <summary>One export through the worker. A completed key reports its path; a
-        /// failed key reports once and is forgotten so the next solve retries; anything
-        /// else starts (or keeps) the request and says so while the last outputs stand.</summary>
+        /// <summary>One export through the worker. A completed key reports its path;
+        /// anything else starts (or keeps) the request and says so while the outputs
+        /// stand. The writer itself reports how the write ended, without a new solve;
+        /// a failure it could not show is reported here once and then forgotten, so
+        /// the next solve retries.</summary>
         string Export(BackgroundFileWork<string> writer, DoeExportSnapshot job)
         {
             if (writer.ResultFor(job.Key) is string saved) return "  saved:" + saved;

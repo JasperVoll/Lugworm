@@ -26,10 +26,24 @@ namespace Lugworm.Core.Duet
             return "0:/gcodes/" + name + ".gcode";
         }
 
+        /// <summary>True when <paramref name="path"/> is the file of a job the machine is
+        /// currently running / simulating / pausing on. Shared by the Files component's
+        /// download/move/delete refusal and the upload gate, so both read one rule.</summary>
+        public static bool IsActiveJobFile(ObjectModelSnapshot? snap, string path)
+        {
+            if (snap?.Job?.FileName == null) return false;
+            var st = snap.Status;
+            bool jobLive = st == MachineStatus.Processing || st == MachineStatus.Simulating
+                        || st == MachineStatus.Paused || st == MachineStatus.Pausing
+                        || st == MachineStatus.Resuming || st == MachineStatus.Cancelling;
+            return jobLive && string.Equals(snap.Job.FileName.Trim(), path,
+                StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>Refuses (by throwing <see cref="DuetException"/>) unless the firmware
         /// the job is about to run on is the one it was validated against: profile
-        /// resolvable, M208 envelope / M669 kinematics probed and matching
-        /// <paramref name="lim"/>, and - for the SCARA - the session's tracked arm
+        /// resolvable, M208 envelope probed and matching <paramref name="lim"/>, M669
+        /// kinematics probed (a mismatch with <paramref name="lim"/> only warns), and - for the SCARA - the session's tracked arm
         /// configuration (<paramref name="sessionConfiguration"/>, null when there is no
         /// session) known and equal to the one the job was validated in
         /// (<paramref name="validatedConfiguration"/>). A Cartesian machine has no arm
@@ -103,9 +117,9 @@ namespace Lugworm.Core.Duet
             foreach (var finding in FirmwareLimitCheck.CompareFindings(snap, lim, RobotMechanism.Scara))
                 if (finding.Severity == Severity.Error)
                     throw new DuetException("firmware limit mismatch - " + finding.Message);
-            foreach (var finding in FirmwareLimitCheck.CompareKinematics(client.Kinematics, lim))
-                if (finding.Severity == Severity.Error)
-                    throw new DuetException("firmware kinematics mismatch - " + finding.Message);
+            // A M669 vs robot-definition mismatch is NOT a gate (maintainer decision
+            // 2026-12-10): the board does the IK and enforces its own joint limits, so the
+            // component's warning is sufficient. Only an unprobed M669 still refuses.
         }
 
         /// <summary>Compares the job's motion demand (feeds, accelerations, jerk) with

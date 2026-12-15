@@ -31,8 +31,12 @@ public class HomedArmModeTests
     const double HomeJ1Mode0 = 242.092;
     const double HomeJ3Mode0 = 116.054;
 
+    // Symmetric J3 range (the board's pre-2026-12-10 B-151.2:151.2): both arm modes must
+    // exist for the mode-selection rules to be observable.
     static RobotLimits Limits(int homedArmMode) => new RobotLimits
     {
+        J3Min = -151.2,
+        J3Max = 151.2,
         ReachMin = 235.0,
         HomedArmMode = homedArmMode,
     };

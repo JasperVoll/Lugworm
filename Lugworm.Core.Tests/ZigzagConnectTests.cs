@@ -65,8 +65,8 @@ public class ZigzagConnectTests
         // it, so the zigzag started at the bottom row wherever the wall seam was. D2 now
         // puts that seam at the exact +X hit from the area centroid.
         var ring = new List<Vec3> { new(100, 100, 0), new(0, 100, 0), new(0, 0, 0), new(100, 0, 0), new(100, 100, 0) };
-        var built = LayerBuilder.Build(new[] { ring },
-            new LayerBuildOptions { Level = 0.0, WallCount = 1, Infill = 1, WallSpacing = 10.0, AngleDeg = 0.0 });
+        var built = LayerBuilder.BuildTagged(new[] { ring },
+            new LayerBuildOptions { Level = 0.0, WallCount = 1, Infill = 1, WallSpacing = 10.0, AngleDeg = 0.0 }).Flatten();
         Assert.True(built.Count >= 2, $"expected wall + infill, got {built.Count}");
         var wall = built[0];
         var seam = wall[wall.Count - 1];

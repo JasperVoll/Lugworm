@@ -420,7 +420,8 @@ namespace Lugworm.Components
                 // preview are); the comment and the paste-able jog line are G-code, so
                 // they carry the machine's own coordinates. See Core MachineFrame.
                 var s = built.StartPoint.Value;
-                var m = MachineFrame.ToMachine(s);
+                // Same frame rule as the job body (GcodeBuilder): mirror only for LegacyScara.
+                var m = cfg.CoordinateFrame == GcodeCoordinateFrame.LegacyScara ? MachineFrame.ToMachine(s) : s;
                 var inv = System.Globalization.CultureInfo.InvariantCulture;
                 all.Add($"; PRINT_START X{m.X.ToString("0.000", inv)} Y{m.Y.ToString("0.000", inv)} Z{m.Z.ToString("0.000", inv)}");
                 res.Start = DocUnits.FromMm(GhConvert.ToPt(s), unitScale);

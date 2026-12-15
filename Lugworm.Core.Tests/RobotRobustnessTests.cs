@@ -169,8 +169,9 @@ public class RobotRobustnessTests
     public void RunPoints_ElbowChangesEmittedJoints()
     {
         var pts = new List<Vec3> { new Vec3(600, 200, 50) };
-        var up = RobotChecks.RunPoints(pts, new RobotLimits(), elbow: 0);
-        var down = RobotChecks.RunPoints(pts, new RobotLimits(), elbow: 1);
+        var lim = new RobotLimits { J3Min = -151.2, J3Max = 151.2 };   // both arm modes in range
+        var up = RobotChecks.RunPoints(pts, lim, elbow: 0);
+        var down = RobotChecks.RunPoints(pts, lim, elbow: 1);
         Assert.True(up.Iks[0].Valid && down.Iks[0].Valid);
         Assert.True(Math.Abs(up.Iks[0].J3 + down.Iks[0].J3) < 1e-6,   // J3 mirrors
             $"elbow-up J3 {up.Iks[0].J3:0.00} vs elbow-down J3 {down.Iks[0].J3:0.00}");

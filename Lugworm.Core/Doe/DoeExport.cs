@@ -40,7 +40,7 @@ namespace Lugworm.Core.Doe
             {
                 sh.Set(r, 1, p.FactorNames[j], XFmt.Text(bold: true));
                 sh.Set(r, 2, p.Lows[j], XFmt.Num("0.###"));
-                sh.Set(r, 3, 0.5 * (p.Lows[j] + p.Highs[j]), XFmt.Num("0.###"));
+                sh.Set(r, 3, p.Centres[j], XFmt.Num("0.###"));
                 sh.Set(r, 4, p.Highs[j], XFmt.Num("0.###"));
             }
             r++;
@@ -135,24 +135,27 @@ namespace Lugworm.Core.Doe
         {
             var wb = new XlsxWorkbook();
 
-            // data sheet
-            if (models.Count > 0 && models[0].XActual.Length > 0)
+            // data sheet: one block (factors + response) per model, side by side, because
+            // each fit drops its own blank or infeasible runs and the rows differ per model
+            if (models.Any(mm => mm.XActual.Length > 0))
             {
-                var m0 = models[0];
                 var sd = wb.AddSheet("Data");
                 sd.Set(1, 1, "Model input data", XFmt.Title);
-                for (int j = 0; j < m0.FactorCount; j++) sd.Set(2, 1 + j, m0.FactorNames[j], XFmt.Header);
-                for (int k = 0; k < models.Count; k++) sd.Set(2, 1 + m0.FactorCount + k, models[k].ResponseName, XFmt.Sub);
-                for (int i = 0; i < m0.XActual.Length; i++)
+                int c0 = 1;
+                foreach (var mm in models)
                 {
-                    string? fill = i % 2 == 1 ? AltFill : null;
-                    for (int j = 0; j < m0.FactorCount; j++)
-                        sd.Set(3 + i, 1 + j, m0.XActual[i][j], XFmt.Num("0.####", fill));
-                    for (int k = 0; k < models.Count; k++)
-                        if (i < models[k].Y.Length)
-                            sd.Set(3 + i, 1 + m0.FactorCount + k, models[k].Y[i], XFmt.Num("0.####", fill));
+                    for (int j = 0; j < mm.FactorCount; j++) sd.Set(2, c0 + j, mm.FactorNames[j], XFmt.Header);
+                    sd.Set(2, c0 + mm.FactorCount, mm.ResponseName, XFmt.Sub);
+                    for (int i = 0; i < mm.XActual.Length; i++)
+                    {
+                        string? fill = i % 2 == 1 ? AltFill : null;
+                        for (int j = 0; j < mm.FactorCount; j++)
+                            sd.Set(3 + i, c0 + j, mm.XActual[i][j], XFmt.Num("0.####", fill));
+                        sd.Set(3 + i, c0 + mm.FactorCount, mm.Y[i], XFmt.Num("0.####", fill));
+                    }
+                    for (int c = c0; c <= c0 + mm.FactorCount; c++) sd.ColWidth(c, 15);
+                    c0 += mm.FactorCount + 2;   // one empty column between blocks
                 }
-                for (int c = 1; c <= m0.FactorCount + models.Count; c++) sd.ColWidth(c, 15);
             }
 
             // coefficients sheet (responses side by side)
@@ -239,7 +242,7 @@ namespace Lugworm.Core.Doe
         // ── desirability report ──────────────────────────────────────────────────
 
         public static void DesirabilityToXlsx(DesirabilityResult res, IReadOnlyList<RsmModel> models,
-            IReadOnlyList<Goal> goals, IReadOnlyList<Goal>? factorGoals, string path,
+            IReadOnlyList<Goal> goals, string path,
             IReadOnlyList<(string label, DesirabilityResult r)>? sweep = null)
         {
             var wb = new XlsxWorkbook();

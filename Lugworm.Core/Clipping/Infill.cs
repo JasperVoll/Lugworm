@@ -53,28 +53,8 @@ namespace Lugworm.Core.Clipping
         }
 
         /// <summary>Boustrophedon scan-line infill clipped to the boundary polygons.
-        /// Returns one connected polyline (or empty).</summary>
-        public static List<Vec3> Zigzag(IReadOnlyList<IReadOnlyList<Vec3>> boundary,
-                                        double spacing, double angleDeg, double z)
-            => Zigzag(boundary, spacing, angleDeg, z, out _);
-
-        /// <summary>Zigzag with a diagnostic: when the result is empty, `diagnostic`
-        /// says why (degenerate boundary vs genuinely nothing to fill) instead of the
-        /// caller having to guess.</summary>
-        public static List<Vec3> Zigzag(IReadOnlyList<IReadOnlyList<Vec3>> boundary,
-                                        double spacing, double angleDeg, double z,
-                                        out string? diagnostic)
-        {
-            var spans = ZigzagSpans(boundary, spacing, angleDeg, z, out diagnostic);
-            var flattened = new List<Vec3>();
-            // Compatibility projection for callers that still consume one polyline.
-            // New toolpath code uses ZigzagSpans so a gap is represented by a
-            // separate contour and therefore becomes a travel in GcodeBuilder.
-            foreach (var span in spans) flattened.AddRange(span);
-            return flattened;
-        }
-
-        /// <summary>Returns each clipped scan-line span as its own extruding path.
+        /// When the result is empty, `diagnostic` says why (degenerate boundary vs
+        /// genuinely nothing to fill).
         /// Rows are connected into continuous zigzag polylines. A connector that would cross a hole
         /// or leave a concave region follows the shorter arc of the boundary ring both ends lie on,
         /// one wall distance inside the last wall, as <see cref="WaveSpans"/> does; ends on
@@ -459,6 +439,11 @@ namespace Lugworm.Core.Clipping
             double dx = b.X - a.X, dy = b.Y - a.Y;
             if (dx * dx + dy * dy < eps) return true;
             double mx = 0.5 * (a.X + b.X), my = 0.5 * (a.Y + b.Y);
+            // A proper crossing lies on the connector and on the edge, so an edge whose box
+            // misses the connector's box cannot hold one; those skip the exact test. The
+            // margin keeps a rounding-level near miss in the exact test.
+            double loX = Math.Min(a.X, b.X) - ConnectorPenetrationTol, hiX = Math.Max(a.X, b.X) + ConnectorPenetrationTol;
+            double loY = Math.Min(a.Y, b.Y) - ConnectorPenetrationTol, hiY = Math.Max(a.Y, b.Y) + ConnectorPenetrationTol;
             bool inside = false;
             foreach (var poly in polys)
             {
@@ -467,6 +452,8 @@ namespace Lugworm.Core.Clipping
                 {
                     var p = poly[i]; var q = poly[j];
                     if ((p.Y > my) != (q.Y > my) && mx < (q.X - p.X) * (my - p.Y) / (q.Y - p.Y) + p.X) inside = !inside;
+                    if ((p.X < loX && q.X < loX) || (p.X > hiX && q.X > hiX)
+                     || (p.Y < loY && q.Y < loY) || (p.Y > hiY && q.Y > hiY)) continue;
                     double ex = q.X - p.X, ey = q.Y - p.Y;
                     double el = Math.Sqrt(ex * ex + ey * ey);
                     if (el < 1e-12) continue;

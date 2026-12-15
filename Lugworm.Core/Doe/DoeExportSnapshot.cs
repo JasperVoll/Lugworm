@@ -56,6 +56,7 @@ namespace Lugworm.Core.Doe
                 RunLabels = plan.RunLabels.ToArray(),
                 Lows = plan.Lows.ToArray(),
                 Highs = plan.Highs.ToArray(),
+                Centres = plan.Centres.ToArray(),
                 Coded = plan.Coded.Select(row => row.ToArray()).ToArray(),
                 Actual = plan.Actual.Select(row => row.ToArray()).ToArray()
             };
@@ -79,7 +80,7 @@ namespace Lugworm.Core.Doe
                 writer =>
                 {
                     writer.Write(p.Design); writer.Write(p.Notes); Strings(writer, p.FactorNames); Strings(writer, p.RunLabels);
-                    Numbers(writer, p.Lows); Numbers(writer, p.Highs);
+                    Numbers(writer, p.Lows); Numbers(writer, p.Highs); Numbers(writer, p.Centres);
                     writer.Write(p.Coded.Length); foreach (var row in p.Coded) Numbers(writer, row);
                     writer.Write(p.Actual.Length); foreach (var row in p.Actual) Numbers(writer, row);
                     Strings(writer, names);
@@ -103,7 +104,7 @@ namespace Lugworm.Core.Doe
             var priorCopies = factorGoals?.Select(CopyGoal).ToArray();
             var cases = sweep?.Select(s => (s.label, r: Recipe(s.r))).ToArray();
             return new DoeExportSnapshot(path, "desirability_report.xlsx",
-                destination => DoeExport.DesirabilityToXlsx(recipe, modelNames, goalCopies, priorCopies, destination, cases),
+                destination => DoeExport.DesirabilityToXlsx(recipe, modelNames, goalCopies, destination, cases),
                 writer =>
                 {
                     WriteRecipe(writer, recipe); writer.Write(modelNames.Length);

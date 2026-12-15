@@ -514,7 +514,9 @@ namespace Lugworm.Components
             if (mechanism != RobotMechanism.Cartesian
                 && session.KinematicsProbed && session.Kinematics != null)
                 foreach (var finding in FirmwareLimitCheck.CompareKinematics(session.Kinematics, lim))
-                    AddRuntimeMessage(GH_RuntimeMessageLevel.Error, finding.Message);
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                        "Firmware kinematics differ from the robot definition (upload and start still allowed): "
+                        + finding.Message);
         }
 
         /// <summary>Resolves the optional robot-definition input a Duet control

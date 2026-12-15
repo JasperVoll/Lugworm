@@ -85,6 +85,19 @@ public class OverhangAdaptiveLevelsTests
         Assert.Equal(0.25, expected[0], 8);
     }
 
+    // Same float-drift case as planar slicing: a vertical wall at hMin = hMax = 0.3
+    // must stop one layer below the top for a 3 mm and a 30 mm part alike.
+    [Theory]
+    [InlineData(3, 9, 2.7)]
+    [InlineData(30, 99, 29.7)]
+    public void UniformSpacing_TopFaceDecisionIsFreeOfFloatDrift(double zmax, int count, double last)
+    {
+        var v = new List<Vec3> { new(0, 0, 0), new(0, 1000, 0), new(0, 0, zmax) };
+        var f = new List<(int, int, int)> { (0, 1, 2) };
+        var levels = OverhangAdaptiveLevels.Build(v, f, 0, zmax, 0.3, 0.3, 0.3);
+        Assert.Equal(count, levels.Count);
+        Assert.Equal(last, levels.Last(), 9);
+    }
     [Theory]
     [InlineData(0, 3)]
     [InlineData(2, 1)]

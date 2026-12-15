@@ -66,9 +66,9 @@ namespace Lugworm.Components
             new ParamSpec("jerkThresh", "Jt", "Warning threshold for joint angle change per toolpath distance, deg/mm", "singularity", PType.Number).Hint(0.5, 20, 5, 1),
             // joints group (defaults = firmware M669 A/B + robot.xml J2 travel)
             new ParamSpec("j1Min", "1n", "J1 minimum angle, deg", "joints", PType.Number).Hint(-360, 0, -41.1, 1),
-            new ParamSpec("j1Max", "1x", "J1 maximum angle, deg", "joints", PType.Number).Hint(0, 360, 319.1, 1),
+            new ParamSpec("j1Max", "1x", "J1 maximum angle, deg", "joints", PType.Number).Hint(0, 360, 295, 1),
             new ParamSpec("j3Min", "3n", "J3 minimum angle, deg", "joints", PType.Number).Hint(-180, 0, -151.2, 1),
-            new ParamSpec("j3Max", "3x", "J3 maximum angle, deg", "joints", PType.Number).Hint(0, 180, 151.2, 1),
+            new ParamSpec("j3Max", "3x", "J3 maximum angle, deg", "joints", PType.Number).Hint(-180, 180, -5, 1),
             new ParamSpec("j2Min", "2n", "J2 carriage minimum, mm", "joints", PType.Number).Hint(0, 500, 0, 0),
             new ParamSpec("j2Max", "2x", "J2 carriage maximum, mm", "joints", PType.Number).Hint(0, 1500, 400, 0),
             new ParamSpec("checkJoints", "cJ", "Enforce joint ranges (off = explore only)", "joints", PType.Boolean).HintBool(true),
@@ -220,9 +220,9 @@ namespace Lugworm.Components
                 MaxJointSpeed = GetNumber(DA, "maxJointSpeed", 120.0),
                 JerkThresh = GetNumber(DA, "jerkThresh", 5.0),
                 J1Min = GetNumber(DA, "j1Min", -41.1),         // firmware M669 A
-                J1Max = GetNumber(DA, "j1Max", 319.1),
+                J1Max = GetNumber(DA, "j1Max", 295.0),
                 J3Min = GetNumber(DA, "j3Min", -151.2),        // firmware M669 B
-                J3Max = GetNumber(DA, "j3Max", 151.2),
+                J3Max = GetNumber(DA, "j3Max", -5.0),
                 J2Min = GetNumber(DA, "j2Min", 0.0),
                 J2Max = GetNumber(DA, "j2Max", 400.0),         // firmware M208 Z travel
                 CheckJointRanges = GetBool(DA, "checkJoints", true),

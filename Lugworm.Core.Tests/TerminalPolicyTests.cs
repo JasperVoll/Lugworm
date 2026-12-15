@@ -130,6 +130,25 @@ public class TerminalPolicyTests
             TerminalPolicy.Decide("G1 X10", until, T0.AddSeconds(6)).Decision);
     }
 
+    /// <summary>The confirm belongs to the armed line: editing the text inside the window
+    /// must re-arm, or `G1 X10` armed and `G1 X-900` confirmed is sent unconfirmed.</summary>
+    [Theory]
+    [InlineData("G1 X10", "G1 X-900", TerminalSendDecision.Arm)]
+    [InlineData("G1 X10", "g1 x10", TerminalSendDecision.Arm)]
+    [InlineData("G1 X10", "M999", TerminalSendDecision.Arm)]
+    [InlineData("G1 X10", "  G1 X10  ", TerminalSendDecision.Send)]
+    [InlineData("G1 X10", "G1 X10", TerminalSendDecision.Send)]
+    public void Confirm_sends_only_the_line_that_was_armed(string armed, string pressed,
+                                                           TerminalSendDecision expected)
+    {
+        var first = TerminalPolicy.Decide(armed, DateTime.MinValue, T0);
+        var until = TerminalPolicy.ArmUntil(T0);
+
+        var second = TerminalPolicy.Decide(pressed, until, T0.AddSeconds(2), armedText: first.Text);
+
+        Assert.Equal(expected, second.Decision);
+    }
+
     [Fact]
     public void Console_m999_obeys_the_d4_halted_or_off_rule()
     {
@@ -157,6 +176,24 @@ public class TerminalPolicyTests
         TerminalPolicy.Classify("M998", out var m998, out _);
         Assert.True(TerminalPolicy.IsReset(m999));
         Assert.False(TerminalPolicy.IsReset(m998));
+    }
+
+    // The whole text goes to rr_gcode, and the board runs every line in it. A diagnostic
+    // first line must not carry a second, unchecked line (motion) past the gate, even
+    // with the confirm window armed.
+    [Theory]
+    [InlineData("M115\nG1 X900 Y0")]
+    [InlineData("M115\r\nG1 X900 Y0")]
+    [InlineData("M115\rG1 X900 Y0")]
+    [InlineData("M115 ;\nG1 X900 Y0")]
+    [InlineData("M115 (x)\nG1 X900")]
+    [InlineData("G1 X10\nG1 X900")]
+    [InlineData("M115\0G1 X900")]
+    public void Text_with_a_line_break_or_control_character_is_refused(string text)
+    {
+        Assert.Equal(TerminalRoute.Refused, TerminalPolicy.Classify(text, out _, out _));
+        var armed = TerminalPolicy.ArmUntil(T0);
+        Assert.Equal(TerminalSendDecision.Refuse, TerminalPolicy.Decide(text, armed, T0).Decision);
     }
 
     [Fact]

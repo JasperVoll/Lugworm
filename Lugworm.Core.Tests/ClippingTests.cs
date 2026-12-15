@@ -31,7 +31,9 @@ public class ClippingTests
     [Fact]
     public void Zigzag_ReturnsPath_InBounds()
     {
-        var zz = Infill.Zigzag(new[] { Sq20() }, spacing: 2.0, angleDeg: 0.0, z: 0.0);
+        var zz = new List<Vec3>();
+        foreach (var span in Infill.ZigzagSpans(new[] { Sq20() }, spacing: 2.0, angleDeg: 0.0, z: 0.0, out _))
+            zz.AddRange(span);
         Assert.True(zz.Count > 4);
         Assert.All(zz, p => Assert.True(p.X >= -0.1 && p.X <= 20.1 && p.Y >= -0.1 && p.Y <= 20.1));
     }

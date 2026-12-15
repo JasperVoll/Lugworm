@@ -34,11 +34,15 @@ namespace Lugworm.Core.Duet
         /// <summary>Allowed jog increments (mm). Anything else is refused.</summary>
         public static readonly double[] StepWhitelist = { 0.1, 1.0, 10.0, 50.0 };
 
+        /// <summary>Two idle readings of one axis may differ by this much, mm.</summary>
+        public const double PositionAgreementMm = 0.5;
+
         public static JogPlan Plan(ObjectModelSnapshot? snap, JogRequest req, RobotLimits lim,
                                    int elbow = 0, double maxFeedMmS = 50.0, double maxSnapshotAgeS = 3.0,
                                    DateTime? notBeforeUtc = null, bool maintenanceOverride = false,
                                    ArmConfiguration? sessionConfiguration = null,
-                                   RobotMechanism mechanism = RobotMechanism.Scara)
+                                   RobotMechanism mechanism = RobotMechanism.Scara,
+                                   ObjectModelSnapshot? confirmSnapshot = null)
         {
             var plan = new JogPlan();
 
@@ -51,6 +55,20 @@ namespace Lugworm.Core.Duet
                 return Refuse(plan, "object model is missing X/Y/Z axes");
             if (!Num.Finite(ax.MachinePosition) || !Num.Finite(ay.MachinePosition) || !Num.Finite(az.MachinePosition))
                 return Refuse(plan, "machine position is not finite");
+
+            // The target is built from the reported position, so a single-axis glitch in
+            // that reply (AxisGlitchFilter) would become the move. The machine is idle, so a
+            // second reading must match the first.
+            if (confirmSnapshot != null)
+            {
+                foreach (var a in new[] { ax, ay, az })
+                {
+                    double again = confirmSnapshot.Axis(a.Letter)?.MachinePosition ?? double.NaN;
+                    if (!(Math.Abs(again - a.MachinePosition) <= PositionAgreementMm))
+                        return Refuse(plan, FormattableString.Invariant(
+                            $"two position readings disagree on {a.Letter} ({a.MachinePosition:0.###} vs {again:0.###} mm). Press again"));
+                }
+            }
 
             // exactly one axis per press, step from the whitelist
             int moving = (IsNonZero(req.Dx) ? 1 : 0) + (IsNonZero(req.Dy) ? 1 : 0) + (IsNonZero(req.Dz) ? 1 : 0);

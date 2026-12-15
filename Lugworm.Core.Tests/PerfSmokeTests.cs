@@ -79,7 +79,7 @@ public class PerfSmokeTests
         // 150mm bowl section, 1mm resample (~950 pts), 2mm spacing -> ~150 scanlines
         // D5: budget = 45 * reference (was a fixed 5000ms) - see ParetoTests.
         var boundary = new List<IReadOnlyList<Vec3>> { Circle(150, 0, 950) };
-        double ms = TimeMs(() => Infill.Zigzag(boundary, 2.0, 45.0, 0.0));
+        double ms = TimeMs(() => Infill.ZigzagSpans(boundary, 2.0, 45.0, 0.0, out _));
         double budgetMs = 45 * s_referenceMs.Value;
         _out.WriteLine($"Zigzag 150mm/2mm: {ms:0.0} ms (budget {budgetMs:0.0} ms)");
         Assert.True(ms < budgetMs);

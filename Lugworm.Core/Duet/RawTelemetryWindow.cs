@@ -266,12 +266,16 @@ namespace Lugworm.Core.Duet
 
             if (_pending == null) return;
             _pending.Add(record);
-            if (--_pendingRemaining <= 0) Complete();
+            // Retriggers keep extending the post window, so a steady trickle of them would
+            // hold one capture open for hours. One capture never outgrows a full pre plus
+            // post window; the next trigger starts a fresh one.
+            if (--_pendingRemaining <= 0 || _pending.Count >= _capacity + _postTrigger) Complete();
         }
 
         /// <summary>Arms a capture around the records seen so far. A second trigger while
         /// one is pending only extends the post window - the interesting stretch stays one
-        /// capture instead of becoming a storm of overlapping ones.</summary>
+        /// capture instead of becoming a storm of overlapping ones - up to the size of a
+        /// full pre plus post window.</summary>
         public void Trigger(string reason, DateTime utc)
         {
             if (_pending != null)

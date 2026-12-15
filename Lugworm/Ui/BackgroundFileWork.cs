@@ -14,6 +14,9 @@ namespace Lugworm.Ui
     /// marshalled through <c>RhinoApp.InvokeOnUiThread</c>; it stores the outcome,
     /// rejects stale completions (a newer request supersedes), and expires the
     /// owning component once so the next solve publishes the fresh result.
+    /// A write-only coordinator (an export nothing the component emits is computed
+    /// from) does not expire the component: it posts how the write ended as a runtime
+    /// message and redraws the canvas, so a finished export never repeats the solve.
     ///
     /// Workers must not touch IGH_DataAccess, Rhino geometry, unsynchronized
     /// component fields or a Grasshopper document - only Rhino-free Core models,
@@ -24,6 +27,7 @@ namespace Lugworm.Ui
     public sealed class BackgroundFileWork<T> where T : class
     {
         readonly string _role;
+        readonly bool _writeOnly;
         GH_Component? _owner;
         CancellationTokenSource? _cts;
         string? _pendingKey;
@@ -33,7 +37,7 @@ namespace Lugworm.Ui
         string? _error;
         Task _tail = Task.CompletedTask;
 
-        public BackgroundFileWork(string role) { _role = role; }
+        public BackgroundFileWork(string role, bool writeOnly = false) { _role = role; _writeOnly = writeOnly; }
 
         /// <summary>True while a request is running; the component shows a
         /// "loading/writing" remark and keeps its last good outputs.</summary>
@@ -108,19 +112,26 @@ namespace Lugworm.Ui
                 if (_pendingKey != key) return;   // a newer request superseded this one
                 _pendingKey = null;
                 if (ReferenceEquals(_cts, requestCts)) _cts = null;
+                var owner = _owner;
+                bool live = owner != null && owner.OnPingDocument() != null && !owner.Locked;
                 if (error == null)
                 {
                     _resultKey = key; _result = outcome;
                     if (_errorKey == key) { _errorKey = null; _error = null; }
                 }
-                else { _errorKey = key; _error = $"{_role} failed: {error}"; }
+                // a live write-only owner reports the failure below; keeping it as well
+                // would make the next solve repeat it instead of retrying the write
+                else if (!(_writeOnly && live)) { _errorKey = key; _error = $"{_role} failed: {error}"; }
 
-                var owner = _owner;
-                if (owner != null && owner.OnPingDocument() != null && !owner.Locked)
+                if (!live) return;
+                if (_writeOnly)
                 {
-                    if (owner is IamComponentBase iam) iam.OnBackgroundWorkCompleted();
-                    else owner.ExpireSolution(true);
+                    if (error == null) owner!.AddRuntimeMessage(GH_RuntimeMessageLevel.Remark, $"{_role} finished: {outcome}");
+                    else owner!.AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, $"{_role} failed: {error}");
+                    Grasshopper.Instances.RedrawCanvas();
                 }
+                else if (owner is IamComponentBase iam) iam.OnBackgroundWorkCompleted();
+                else owner!.ExpireSolution(true);
             }
             finally { requestCts.Dispose(); }
         }

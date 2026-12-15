@@ -182,34 +182,6 @@ namespace Lugworm.Core.Tests
         }
 
         [Fact]
-        public void FromMovesHonoursJointLimits()
-        {
-            // Parsed rather than hand-built: ParsedMove's public constructor sets the
-            // start equal to the end, which would make every segment zero-length.
-            var gcode = new[]
-            {
-                "G21", "G90", "G1 X500 Y-300 Z10 F1500",
-                "G1 X525 Y-300 Z10 E1 F1500",
-                "G1 X550 Y-300 Z10 E2 F1500",
-                "G1 X575 Y-300 Z10 E3 F1500",
-                "G1 X600 Y-300 Z10 E4 F1500",
-            };
-            var prog = GcodeParser.Parse(gcode);
-            Assert.True(prog.Moves.Count >= 4);
-
-            var loose = PrintStatsCalc.FromMoves(prog.Moves, 10, 3, 2.0, 25);
-            Assert.Equal(0, loose.JointLimitedTimeMin);
-
-            var joints = new List<double[]>();
-            for (int i = 0; i <= prog.Moves.Count; i++) joints.Add(new[] { i * 40.0, 0.0, 0.0 });
-            var tight = PrintStatsCalc.FromMoves(prog.Moves, 10, 3, 2.0, 25, 0, 0, null,
-                new JointSpeedLimits(joints, maxJointSpeed: 20, maxFeedMmS: 150));
-
-            Assert.True(tight.JointLimitedSegments > 0);
-            Assert.True(tight.JointLimitedTimeMin > tight.TimeMin);
-        }
-
-        [Fact]
         public void ReportMentionsTheRobotLimitOnlyWhenItApplied()
         {
             var (pts, ext) = Path();

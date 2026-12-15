@@ -200,11 +200,19 @@ namespace Lugworm.Core.Gcode
                        Invariant($"{(totalBytes > 0 ? 100.0 * (cut.T > 0 ? cut.ByteStart + (cut.ByteEnd - cut.ByteStart) * cut.T : cut.ByteStart) / totalBytes : 0):0.0}%") +
                        (FindLayer(source, cut.Line) is string layer && layer.Length > 0 ? "  (" + layer + ")" : "") + " ====");
             output.Add("G90");
-            output.Add(Invariant($"G0 Z{F3(safeZ)} F{tF}"));
-            output.Add(Invariant($"G0 X{F3(resume.X)} Y{F3(resume.Y)} Z{F3(safeZ)} F{tF}"));
-            output.Add(Invariant($"G0 X{F3(resume.X)} Y{F3(resume.Y)} Z{F3(resume.Z)} F{hF}"));
+            // resume and safeZ are physical, but the replayed header's G92 is still in
+            // force here, so the approach is written in that logical frame
+            var hdr = motions[0].Move.Coordinates.WorkspaceOffset;
+            output.Add(Invariant($"G0 Z{F3(safeZ + hdr.Z)} F{tF}"));
+            output.Add(Invariant($"G0 X{F3(resume.X + hdr.X)} Y{F3(resume.Y + hdr.Y)} Z{F3(safeZ + hdr.Z)} F{tF}"));
+            output.Add(Invariant($"G0 X{F3(resume.X + hdr.X)} Y{F3(resume.Y + hdr.Y)} Z{F3(resume.Z + hdr.Z)} F{hF}"));
 
             bool split = cut.T > 1e-9 && cut.T < 1 - 1e-9;
+            // Feed is modal across G0/G1, so the approach and prime feeds would carry
+            // into a tail move without its own F. A cut at the move's end resumes
+            // after it, where that move's feed is in force.
+            double tailFeed = cut.T >= 1 - 1e-9 ? cut.Move.F : modal.FeedMmMin;
+            string? tailFeedLine = tailFeed > 0 ? "G1 F" + tailFeed.ToString("0.###", Inv) : null;
             double logicalStartE = cut.RelativeE ? cut.Move.LogicalEStart
                                                    : cut.Move.LogicalEStart + cut.Move.E * cut.T;
             if (split)
@@ -217,6 +225,7 @@ namespace Lugworm.Core.Gcode
                 output.Add(cut.AbsoluteXYZ ? "G90" : "G91");
                 if (!cut.RelativeE) output.Add($"G92 E{F5(logicalStartE)}");
                 AppendPrime(output, cut.RelativeE, logicalStartE, opt.PrimeE, rF);
+                if (tailFeedLine != null) output.Add(tailFeedLine);
                 output.Add(BuildResidual(source[cut.Line], cut, cut.T));
                 output.Add($"G92 X{F3(cut.Move.Coordinates.Logical.X)} Y{F3(cut.Move.Coordinates.Logical.Y)} Z{F3(cut.Move.Coordinates.Logical.Z)}");
                 if (!cut.RelativeE) output.Add($"G92 E{F5(cut.Move.Coordinates.LogicalE)}");
@@ -236,6 +245,7 @@ namespace Lugworm.Core.Gcode
                 output.Add(cut.AbsoluteXYZ ? "G90" : "G91");
                 if (!cut.RelativeE) output.Add($"G92 E{F5(logicalStartE)}");
                 AppendPrime(output, cut.RelativeE, logicalStartE, opt.PrimeE, rF);
+                if (tailFeedLine != null) output.Add(tailFeedLine);
             }
             if (cut.RelativeE) output.Add("M83"); else output.Add("M82");
             output.Add("; ==== original tail ====");

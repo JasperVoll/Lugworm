@@ -186,7 +186,7 @@ public class CsvFormatTests
     [Fact]
     public void PumpCalibration_PlaceholderStillDetected()
     {
-        var cal = PumpCalibration.ParseCsv(new[] { "# placeholder", "1,NEEDS_INPUT", "2,NEEDS_INPUT" });
+        var cal = PumpCalibration.ParseCsv(new[] { "# placeholder", "setting,flow_lpm", "1,NEEDS_INPUT", "2,NEEDS_INPUT" });
         Assert.True(cal.IsPlaceholder);
         Assert.Empty(cal.Points);
     }

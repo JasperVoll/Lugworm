@@ -40,6 +40,24 @@ public class JogPlannerTests
         Assert.Equal(610, plan.TargetX, 9);
     }
 
+    // The target is reported position + step. A single-axis firmware glitch (15-53 mm
+    // off, AxisGlitchFilter) in the planning reply would turn a 0.1 mm press into a long,
+    // unchecked move; a second reading at Idle must agree before anything is planned.
+    [Theory]
+    [InlineData(570.4, 0, 100, false)]   // X glitched by 30 mm
+    [InlineData(600, 15, 100, false)]    // Y glitched
+    [InlineData(600, 0, 99, false)]      // Z off by 1 mm
+    [InlineData(600.2, 0, 100, true)]    // within the agreement band
+    [InlineData(600, 0, 100, true)]
+    public void SecondReading_MustAgreeBeforeAJogIsPlanned(double x, double y, double z, bool ok)
+    {
+        var plan = JogPlanner.Plan(Snap(), new JogRequest { Dx = 0.1, FeedMmS = 20 }, Lim(),
+                                   confirmSnapshot: Snap(x, y, z));
+        Assert.Equal(ok, plan.Ok);
+        if (ok) Assert.Contains("X600.1", plan.Gcode);
+        else Assert.Contains("readings disagree", plan.RefusalReason);
+    }
+
     [Fact]
     public void DuplicateStaleClick_ResendsSameAbsoluteTarget()
     {

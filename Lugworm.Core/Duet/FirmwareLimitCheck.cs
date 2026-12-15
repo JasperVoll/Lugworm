@@ -88,12 +88,14 @@ namespace Lugworm.Core.Duet
             var findings = new List<FirmwareLimitFinding>();
             if (firmware == null || lim == null) return findings;
 
-            AddMismatch(findings, "P/L1", firmware.P, lim.L1, "mm");
-            AddMismatch(findings, "D/L2", firmware.D, lim.L2, "mm");
-            AddMismatch(findings, "A/J1Min", firmware.AMin, lim.J1Min, "°");
-            AddMismatch(findings, "A/J1Max", firmware.AMax, lim.J1Max, "°");
-            AddMismatch(findings, "B/J3Min", firmware.BMin, lim.J3Min, "°");
-            AddMismatch(findings, "B/J3Max", firmware.BMax, lim.J3Max, "°");
+            AddInputMismatch(findings, "P", "proximal arm length", firmware.P, "L1", lim.L1,
+                FormattableString.Invariant($"input L1 is {lim.L1:0.###}mm"));
+            AddInputMismatch(findings, "D", "distal arm length", firmware.D, "L2", lim.L2,
+                FormattableString.Invariant($"input L2 is {lim.L2:0.###}mm"));
+            AddRangeMismatch(findings, "A", "proximal joint range", firmware.AMin, firmware.AMax,
+                "j1Min", "j1Max", lim.J1Min, lim.J1Max);
+            AddRangeMismatch(findings, "B", "distal joint range", firmware.BMin, firmware.BMax,
+                "j3Min", "j3Max", lim.J3Min, lim.J3Max);
             // Only compare R when the firmware actually reported one. An unset R is
             // absent from the M669 report and from the object model; treating that
             // absence as 0 would flag a mismatch against every non-zero ReachMin and
@@ -101,7 +103,10 @@ namespace Lugworm.Core.Duet
             if (firmware.HasR)
             {
                 double softwareReachMin = lim.ReachMin > 0 ? lim.ReachMin : Math.Abs(lim.L1 - lim.L2);
-                AddMismatch(findings, "R/ReachMin", firmware.R, softwareReachMin, "mm");
+                AddInputMismatch(findings, "R", "minimum radius", firmware.R, "reachMin", softwareReachMin,
+                    lim.ReachMin > 0
+                        ? FormattableString.Invariant($"input reachMin is {softwareReachMin:0.###}mm")
+                        : FormattableString.Invariant($"input reachMin is 0, which stands for {softwareReachMin:0.###}mm"));
             }
             return findings;
         }
@@ -199,14 +204,33 @@ namespace Lugworm.Core.Duet
         static void AddMotionFinding(List<FirmwareLimitFinding> findings, Severity severity, string message)
             => findings.Add(new FirmwareLimitFinding { Severity = severity, Message = message });
 
-        static void AddMismatch(List<FirmwareLimitFinding> findings, string name,
-                                double firmwareValue, double softwareValue, string unit)
+        /// <summary>A value the operator can correct on the component: the message names
+        /// the input, what it holds and what the board reports.</summary>
+        static void AddInputMismatch(List<FirmwareLimitFinding> findings, string word, string meaning,
+                                     double firmwareValue, string input, double softwareValue,
+                                     string softwareText)
         {
             if (Math.Abs(firmwareValue - softwareValue) <= Tolerance) return;
             findings.Add(new FirmwareLimitFinding
             {
                 Severity = Severity.Error,
-                Message = FormattableString.Invariant($"firmware M669 {name.Split('/')[0]} is {firmwareValue:0.###}{unit}, software {name.Split('/')[1]} is {softwareValue:0.###}{unit} - kinematics mismatch")
+                Message = FormattableString.Invariant($"the board reports M669 {word} ({meaning}) as {firmwareValue:0.###}mm but {softwareText}. Set {input} to {firmwareValue:0.###} if the board is right, or correct M669 {word} in config.g and reconnect")
+            });
+        }
+
+        /// <summary>One finding per joint range, so the two inputs that hold it are
+        /// corrected together.</summary>
+        static void AddRangeMismatch(List<FirmwareLimitFinding> findings, string word, string meaning,
+                                     double firmwareMin, double firmwareMax,
+                                     string minInput, string maxInput,
+                                     double softwareMin, double softwareMax)
+        {
+            if (Math.Abs(firmwareMin - softwareMin) <= Tolerance
+                && Math.Abs(firmwareMax - softwareMax) <= Tolerance) return;
+            findings.Add(new FirmwareLimitFinding
+            {
+                Severity = Severity.Error,
+                Message = FormattableString.Invariant($"the board reports M669 {word} ({meaning}) as {firmwareMin:0.###}:{firmwareMax:0.###}° but inputs {minInput} and {maxInput} are {softwareMin:0.###}:{softwareMax:0.###}°. Set {minInput} to {firmwareMin:0.###} and {maxInput} to {firmwareMax:0.###} if the board is right, or correct M669 {word} in config.g and reconnect")
             });
         }
     }

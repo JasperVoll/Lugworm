@@ -161,6 +161,22 @@ public class SimAccuracyTests
         Assert.Equal(res.Volume, stats.VolumeCm3, 1);
     }
 
+    /// <summary>E-only primes (pressure offset after a retract) put back pressure, not
+    /// material on the part: the E-based volume is the printed path only.</summary>
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(1.0)]
+    public void Volume_FromE_IgnoresEOnlyPrimes(double pressureOffset)
+    {
+        var cfg = new GcodeConfig { LayerHeight = 2.0, Width = 4.0, RamDiameter = 94.0, PressureOffset = pressureOffset };
+        var res = GcodeBuilder.Build(Wrap(TwoSquareLayers(2.0)), cfg);
+        var stats = PrintStatsCalc.FromMoves(GcodeParser.Parse(res.Lines).Moves, cfg.Width, cfg.LayerHeight,
+                                             ramDiameterMm: cfg.RamDiameter);
+        Assert.True(stats.VolumeFromE);
+        // two 50 mm squares: 400 mm x 4 mm x 2 mm = 3200 mm3
+        Assert.Equal(3.2, stats.VolumeCm3, 1);
+    }
+
     [Fact]
     public void Volume_VariableHeights_ScaleTheAgreement()
     {

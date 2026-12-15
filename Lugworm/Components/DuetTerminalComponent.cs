@@ -31,6 +31,7 @@ namespace Lugworm.Components
         string _line = "";
         bool _expert;
         DateTime _confirmUntil = DateTime.MinValue;
+        string _armedLine = "";
 
         protected override IReadOnlyList<ParamSpec> InputSpecs => new[]
         {
@@ -66,7 +67,7 @@ namespace Lugworm.Components
 
         bool IsConfirmArmed()
         {
-            if (DateTime.UtcNow >= _confirmUntil) return false;
+            if (DateTime.UtcNow >= _confirmUntil || _line.Trim() != _armedLine) return false;
             try { return IsAdvanced(GcodeText.Lex(_line.Trim(), 1)); }
             // Fail closed: a line the lexer rejects is never treated as an armed advanced
             // command. BuildSendGate lexes the same text and is where the operator is told
@@ -81,6 +82,8 @@ namespace Lugworm.Components
             string line = _line.Trim();
             if (line.Length == 0)
                 return new ActionGate("Send", "enter one G-code line", GateReport.None);
+            if (Core.Duet.TerminalPolicy.HasControlCharacter(line))
+                return new ActionGate("Send", "line rejected: one line only", GateReport.Remark);
             GcodeLine parsed;
             try { parsed = GcodeText.Lex(line, 1); }
             catch (Exception ex)
@@ -113,6 +116,12 @@ namespace Lugworm.Components
                 ExpireFromUi();
                 return;
             }
+            if (Core.Duet.TerminalPolicy.HasControlCharacter(line))
+            {
+                LastActionResult = "ERROR: terminal line rejected: one line only, line breaks are refused";
+                ExpireFromUi();
+                return;
+            }
             GcodeLine parsed;
             try { parsed = GcodeText.Lex(line, 1); }
             catch (Exception ex)
@@ -137,9 +146,12 @@ namespace Lugworm.Components
                     ExpireFromUi();
                     return;
                 }
-                if (DateTime.UtcNow >= _confirmUntil)
+                // The confirm belongs to the armed line: a line edited inside the
+                // window arms again instead of riding on the earlier confirmation.
+                if (DateTime.UtcNow >= _confirmUntil || line != _armedLine)
                 {
                     _confirmUntil = DateTime.UtcNow.AddSeconds(5);
+                    _armedLine = line;
                     LastActionResult = "expert armed. Click Send again to confirm";
                     ExpireFromUi();
                     _ = Task.Delay(5200).ContinueWith(_ =>
@@ -150,6 +162,7 @@ namespace Lugworm.Components
                     return;
                 }
                 _confirmUntil = DateTime.MinValue;
+                _armedLine = "";
             }
             var session = Session;
             session?.AppendLog("> " + line);

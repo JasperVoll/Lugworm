@@ -44,6 +44,7 @@ namespace Lugworm.Core.Doe
         public string Design = "";              // "DSD", "BBD", "Taguchi L18", "FullFact2"
         public string[] FactorNames = Array.Empty<string>();
         public double[] Lows = Array.Empty<double>(), Highs = Array.Empty<double>();
+        public double[] Centres = Array.Empty<double>();     // actual value of coded 0 per factor
         public double[][] Coded = Array.Empty<double[]>();   // runs × m
         public double[][] Actual = Array.Empty<double[]>();
         public string[] RunLabels = Array.Empty<string>();
@@ -278,7 +279,8 @@ namespace Lugworm.Core.Doe
         /// <summary>Regular 2^(k−p) fractional factorial for 4–9 factors using standard
         /// minimum-aberration generators. <paramref name="targetRuns"/> 8 or 16 selects
         /// the fraction; ≤0 picks the smallest with resolution ≥ IV (falls back to the
-        /// 8-run Res III design only when nothing better exists). The defining relation
+        /// 8-run Res III design only when nothing better exists, and to the 16-run Res III
+        /// design for 9 factors, which has no 8-run fraction). The defining relation
         /// and resolution are reported in Notes - check the aliasing before trusting
         /// interaction estimates.</summary>
         public static DoePlan FractionalFactorial2(IReadOnlyList<FactorDef> factors, int targetRuns = -1, int centrePoints = 0)
@@ -298,6 +300,7 @@ namespace Lugworm.Core.Doe
             {
                 runs = FracResolution.TryGetValue((k, 16), out var r16) && (r16 == "IV" || r16 == "V") ? 16 : 8;
                 if (FracResolution.TryGetValue((k, 8), out var r8) && r8 == "IV") runs = 8;
+                if (!FracGenerators.ContainsKey((k, runs))) runs = 16;   // 9 factors: no 8-run fraction exists
             }
 
             var gens = FracGenerators[(k, runs)];
@@ -392,6 +395,7 @@ namespace Lugworm.Core.Doe
                 FactorNames = factors.Select(f => f.Name).ToArray(),
                 Lows = factors.Select(f => f.Low).ToArray(),
                 Highs = factors.Select(f => f.High).ToArray(),
+                Centres = factors.Select(f => f.CentreValue).ToArray(),
                 Coded = coded.ToArray(),
                 Actual = coded.Select(row =>
                 {

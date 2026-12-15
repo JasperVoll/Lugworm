@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Custom 3-DOF SCARA clay printer (3DPotter Potterbot Scara v4, SN SCV4-2373).
      Kinematics from the machine's actual RepRapFirmware 3.1.1 config.g:
-       M669 K4 P549.06 D457.23 A-41.1:319.1 B-151.2:151.2 C0:0:0 T1 R235
+       M669 K4 P549.06 D457.23 A-41.1:295 B-151.2:-5 C0:0:0 T1 R235
      Z travel from M208 Z400 (vendor config "Not Calibrated" - the physical rail is
      ~1448 mm; raise J2 max here AND M208 in config.g once the Z axis is calibrated).
      Layers (one kinematic group each): Base=Fundament (the only static part),
@@ -61,12 +61,12 @@
          the pivots (home = atan2 of the measured link directions). Drawing only - the
          kinematics use the M669 lengths; not yet checked against the machine. -->
     <Joint name="J1"  type="revolute"  axis="0 0 1" parent="base"     child="mast"
-           pivot="0 99.980388 519.886900"                home="136.7483"   min="-41.1" max="319.1"/>
+           pivot="0 99.980388 519.886900"                home="136.7483"   min="-41.1" max="295"/>
     <Joint name="J2"  type="prismatic" axis="0 0 1" parent="mast"     child="carriage"
            pivot="0 99.980388 49.9"                       home="239.937263" min="0"    max="400"/>
     <Joint name="Jshoulder" type="fixed"            parent="carriage" child="link1"/>
     <Joint name="J3"  type="revolute"  axis="0 0 1" parent="link1"    child="link2"
-           pivot="-414.149550 489.596919 542.386953"      home="126.9121"   min="-151.2" max="151.2"/>
+           pivot="-414.149550 489.596919 542.386953"      home="126.9121"   min="-151.2" max="-5"/>
     <Joint name="Jtip" type="fixed"                 parent="link2"    child="tool"
            pivot="-464.308585 38.125453 239.937263"/>
   </Joints>

@@ -37,10 +37,10 @@ namespace Lugworm.Core.Robot
         public double YMin = -10000.0, YMax = 0.0;
         public bool CheckEnvelope = true;
         public double MaxFeed = 150.0, MaxJointSpeed = 120.0, JerkThresh = 5.0;
-        public double J1Min = -41.1, J1Max = 319.1, J3Min = -151.2, J3Max = 151.2;
+        public double J1Min = -41.1, J1Max = 295.0, J3Min = -151.2, J3Max = -5.0;   // board M669 A-41.1:295 B-151.2:-5 (2026-12-10)
         public double J2Min = 0.0, J2Max = 400.0;
         /// <summary>Degrees a job keeps J1 away from both ends of [J1Min, J1Max] (0 = off).
-        /// The Potterbot's A-41.1:319.1 span is 360.2 degrees, so the firmware wraps an
+        /// The Potterbot's former A-41.1:319.1 span was 360.2 degrees, so the firmware wrapped an
         /// angle just past one end to the other end instead of refusing it, and the arm
         /// turns a full revolution. Applied by <see cref="RobotChecks.Run"/> only: the
         /// homing replay starts at the endstop pose J1 = J1Min, and jogs are attended
@@ -321,13 +321,17 @@ namespace Lugworm.Core.Robot
 
         static PointEvaluation EvaluatePoint(RobotLimits l, Vec3 p, int idx,
                                              ArmConfiguration state, bool checkReach,
-                                             bool checkEnvelope)
+                                             bool checkEnvelope, CheckResult scratch)
         {
             var ik = ScaraKinematics.InverseRrf(p.X, p.Y, p.Z, l,
                 state.Known ? state.ArmMode : 0);
-            var local = new CheckResult();
-            if (checkReach) CheckPointCore(local, l, p, idx, ik, checkEnvelope);
-            return new PointEvaluation(ik, local);
+            // The caller owns the scratch and reuses it across samples, so a long file
+            // does not allocate a result per sample. It is emptied here, and the
+            // evaluation is only valid until the same scratch is evaluated again.
+            scratch.Problems.Clear();
+            scratch.ReachOk = true;
+            if (checkReach) CheckPointCore(scratch, l, p, idx, ik, checkEnvelope);
+            return new PointEvaluation(ik, scratch);
         }
 
         static void MergePoint(CheckResult r, PointEvaluation evaluation, bool storeIk,
@@ -401,6 +405,7 @@ namespace Lugworm.Core.Robot
                                             HashSet<string>? firstHits,
                                             Func<double, Vec3> pointAt,
                                             bool envelopeOnAllSamples,
+                                            CheckResult scratch, CheckResult midScratch,
             out IkResult lastIk)
         {
             lastIk = previous;
@@ -411,7 +416,7 @@ namespace Lugworm.Core.Robot
             {
                 PathSample target = samples[sampleIndex];
                 PointEvaluation evaluation = EvaluatePoint(l, target.Point, idx, state, checkReach,
-                    envelopeOnAllSamples || target.StoreIk);
+                    envelopeOnAllSamples || target.StoreIk, scratch);
                 budget++;
                 bool unresolved = false;
 
@@ -436,9 +441,12 @@ namespace Lugworm.Core.Robot
                     }
                     // The callback is linear for G0/G1 and angle/helical for
                     // G2/G3, matching the base sampler's parameterisation.
+                    // The pending target evaluation stays alive across this one
+                    // (it is committed as is when the budget runs out), so the
+                    // midpoint needs its own scratch.
                     Vec3 mid = pointAt(midT);
                     PointEvaluation midpoint = EvaluatePoint(l, mid, idx, state, checkReach,
-                        envelopeOnAllSamples);
+                        envelopeOnAllSamples, midScratch);
                     budget++;
                     state = CommitPoint(r, midpoint, mid, idx, lastIk, hasPrevious,
                         storeIk: false, firstHits, suppressConfigFlip: false, out lastIk);
@@ -450,7 +458,7 @@ namespace Lugworm.Core.Robot
                         break;
                     }
                     evaluation = EvaluatePoint(l, target.Point, idx, state, checkReach,
-                        envelopeOnAllSamples || target.StoreIk);
+                        envelopeOnAllSamples || target.StoreIk, scratch);
                     budget++;
                 }
 
@@ -472,7 +480,7 @@ namespace Lugworm.Core.Robot
                                                   HashSet<string>? firstHits = null)
         {
             var evaluation = EvaluatePoint(l, p, idx, incoming, checkReach: true,
-                checkEnvelope: true);
+                checkEnvelope: true, new CheckResult());
             return CommitPoint(r, evaluation, p, idx, previousIk, previousIk.Valid,
                 storeIk, firstHits, suppressConfigFlip: false, out ik);
         }
@@ -501,6 +509,7 @@ namespace Lugworm.Core.Robot
                               from.Y + (to.Y - from.Y) * t,
                               from.Z + (to.Z - from.Z) * t),
                 envelopeOnAllSamples: false,
+                new CheckResult(), new CheckResult(),
                 out outgoingIk);
         }
 
@@ -526,8 +535,9 @@ namespace Lugworm.Core.Robot
             l = l.WithoutJobOnlyMargins();
 
             ArmConfiguration state = seed.Known ? seed : ArmConfiguration.Seed(0);
+            CheckResult scratch = new CheckResult(), midScratch = new CheckResult();
             var first = EvaluatePoint(l, pts[0], 0, state, checkReach: true,
-                checkEnvelope: true);
+                checkEnvelope: true, scratch);
             state = CommitPoint(r, first, pts[0], 0, default, false,
                 storeIk: true, firstHits: null, suppressConfigFlip: false, out IkResult previous);
             bool hasPrevious = previous.Valid;
@@ -542,6 +552,7 @@ namespace Lugworm.Core.Robot
                                   from.Y + (pts[i].Y - from.Y) * t,
                                   from.Z + (pts[i].Z - from.Z) * t),
                     envelopeOnAllSamples: false,
+                    scratch, midScratch,
                     out previous);
                 hasPrevious = previous.Valid;
                 r.MoveIks.Add(previous);
@@ -592,6 +603,7 @@ namespace Lugworm.Core.Robot
             Vec3 previousPoint = default;
             bool havePoint = false;
             int idx = -1;
+            CheckResult scratch = new CheckResult(), midScratch = new CheckResult();
 
             // The parser fills an unknown physical start with (0,0,0). Validating that
             // assumed pose (or a path from it) invents dead-zone / reach errors at the
@@ -614,7 +626,7 @@ namespace Lugworm.Core.Robot
                     if (startKnown)
                     {
                         var start = EvaluatePoint(l, moveStart, idx, state, chkReach,
-                            checkEnvelope: true);
+                            checkEnvelope: true, scratch);
                         state = CommitPoint(r, start, moveStart, idx, default, false,
                             storeIk: true, firstHits: null, suppressConfigFlip: false, out previous);
                         hasPrevious = previous.Valid;
@@ -644,7 +656,7 @@ namespace Lugworm.Core.Robot
                     if (startKnown)
                     {
                         var start = EvaluatePoint(l, moveStart, idx, state, chkReach,
-                            checkEnvelope: true);
+                            checkEnvelope: true, scratch);
                         state = CommitPoint(r, start, moveStart, idx, default, false,
                             storeIk: false, firstHits: null, suppressConfigFlip: false, out previous);
                         hasPrevious = previous.Valid;
@@ -678,6 +690,7 @@ namespace Lugworm.Core.Robot
                             moveStart.Y + (m.Y - moveStart.Y) * t,
                             moveStart.Z + (m.Z - moveStart.Z) * t)),
                     envelopeOnAllSamples: m.Arc,
+                    scratch, midScratch,
                     out previous);
                 hasPrevious = previous.Valid;
                 // The move's endpoint pose - one entry per parsed move, which is the

@@ -30,6 +30,15 @@ Set-Location $root
 
 function Fail([string]$msg) { Write-Host "IMPORT FAILED: $msg" -ForegroundColor Red; exit 1 }
 
+# SHA-256 as uppercase hex via .NET: Get-FileHash lives in a module that Windows PowerShell
+# cannot load when it inherits PowerShell 7's PSModulePath (a pwsh prompt or CI step).
+function Get-Sha256([string]$path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($path)
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
+
 # stderr of git is left on the console on purpose: redirecting it in Windows
 # PowerShell turns every line into an error record.
 function Invoke-Git([string]$dir, [string[]]$gitArgs) {
@@ -80,7 +89,7 @@ Get-Content $srcRecord | ForEach-Object { if ($_ -match '^(\w+):\s*(.+)$') { $re
 if ($record['commit'] -ne $head) {
     Fail "the export was built from commit $($record['commit']) but HEAD is $head - rerun tools/release.ps1"
 }
-$srcHash = (Get-FileHash $srcZip -Algorithm SHA256).Hash
+$srcHash = Get-Sha256 $srcZip
 if ($srcHash -ne $record['sha256']) {
     Fail "the export ZIP does not match its record ($srcHash vs $($record['sha256'])) - rerun tools/release.ps1"
 }
@@ -109,6 +118,16 @@ foreach ($p in $publicPaths) {
     $unexpected = @($ignored | Where-Object { $_ -notmatch '(^|/)(bin|obj|__pycache__)/' })
     if ($unexpected) { Fail "ignored files under managed path '$p' would be deleted: $($unexpected -join ', ') - move them out first" }
 }
+
+# ---- the public site is published from this checkout but edited there, so the
+# release scan never saw it: scan its tracked files (read-only) before anything changes ----
+. (Join-Path $PSScriptRoot 'pii-scan.ps1')
+$siteFiles = @(git -C $pub -c core.quotePath=false ls-files -- site)
+foreach ($s in $siteFiles) {
+    $full = Join-Path $pub ($s -replace '/', '\')
+    if (Test-Path -LiteralPath $full) { Test-Bytes ([IO.File]::ReadAllBytes($full)) "site:$s" -TextDoc:($s -match '\.md$') }
+}
+Write-Host "site scan clean ($($siteFiles.Count) files)"
 
 Write-Host "import Lugworm $version into $pub [$branch]"
 
@@ -147,16 +166,21 @@ $dropped = @(git -C $pub ls-files --others --ignored --exclude-standard -- $publ
              Where-Object { $_ -notmatch '(^|/)(bin|obj|__pycache__)/' })
 if ($dropped) { Fail "the public .gitignore hides exported files: $($dropped -join ', ')" }
 
+# An unchanged tree gets no commit, but a requested tag is still created on it: the usual
+# order is import, read the diff, then run again with -Tag.
 & git -C $pub diff --cached --quiet
-if ($LASTEXITCODE -eq 0) {
+$unchanged = $LASTEXITCODE -eq 0
+if ($unchanged) {
     Write-Host "nothing to import: the public checkout already matches the export of $version" -ForegroundColor Yellow
-    exit 0
+    if (-not $Tag) { exit 0 }
 }
-$stat = @(git -C $pub diff --cached --stat)
-Invoke-Git $pub @('commit', '-q', '-m', "source: import Lugworm $version")
-$sha = (git -C $pub rev-parse --short HEAD).Trim()
-Write-Host "committed $sha on $branch"
-$stat | ForEach-Object { Write-Host ([string]$_) }
+else {
+    $stat = @(git -C $pub diff --cached --stat)
+    Invoke-Git $pub @('commit', '-q', '-m', "source: import Lugworm $version")
+    $sha = (git -C $pub rev-parse --short HEAD).Trim()
+    Write-Host "committed $sha on $branch"
+    $stat | ForEach-Object { Write-Host ([string]$_) }
+}
 
 if ($Tag) {
     $tagName = "v$version"

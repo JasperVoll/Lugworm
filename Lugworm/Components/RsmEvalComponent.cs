@@ -114,6 +114,13 @@ namespace Lugworm.Components
             {
                 var (xt, yt) = GetDirectData(DA);
                 if (xt == null || yt == null) return null;
+                int shortRun = Array.FindIndex(xt, row => row.Length < m);
+                if (shortRun >= 0)
+                {
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                        $"X branch {shortRun} has {xt[shortRun].Length} values but factorNames lists {m} factors. Each run needs one value per factor");
+                    return null;
+                }
                 x = xt;
                 if (responseNames.Count == 0)
                     responseNames = Enumerable.Range(1, yt[0].Length).Select(i => "response_" + i).ToList();
@@ -348,6 +355,8 @@ namespace Lugworm.Components
             var y = yt.Branches.Select(b => b.Select(v => v?.Value ?? double.NaN).ToArray()).ToArray();
             if (x.Length != y.Length)
             { AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, $"X has {x.Length} runs but Y has {y.Length}"); return (null, null); }
+            if (x.Length == 0)
+            { AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "The X and Y trees are empty. Direct mode needs one branch per run"); return (null, null); }
             return (x, y);
         }
 

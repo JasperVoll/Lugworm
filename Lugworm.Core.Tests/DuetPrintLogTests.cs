@@ -157,6 +157,22 @@ public class DuetPrintLogTests
         Assert.False(Assert.Single(recorder.LayerSpans()).Complete);
     }
 
+    [Fact]
+    public void ANewRun_StartsItsOwnLayerSpans()
+    {
+        var recorder = Recorder();
+        recorder.Observe(Snap(MachineStatus.Processing, 0, layer: 1));
+        recorder.Observe(Snap(MachineStatus.Processing, 1, layer: 2));
+        recorder.Observe(Snap(MachineStatus.Idle, 2));
+
+        recorder.Observe(Snap(MachineStatus.Processing, 10, layer: 1, file: "0:/gcodes/wall.gcode"));
+        recorder.Observe(Snap(MachineStatus.Processing, 11, layer: 2, file: "0:/gcodes/wall.gcode"));
+
+        var spans = recorder.LayerSpans();
+        Assert.Equal(new[] { 1, 2 }, spans.Select(s => s.Layer).ToArray());
+        Assert.Equal(T0.AddSeconds(10), spans[0].StartUtc);
+    }
+
     // ---- Finish -----------------------------------------------------------
 
     [Fact]

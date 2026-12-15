@@ -162,4 +162,34 @@ public class FirmwareLimitCheckTests
         var findings = FirmwareLimitCheck.CompareKinematics(m669, lim);
         Assert.Contains(findings, f => f.Severity == Severity.Error && f.Message.Contains("P"));
     }
+
+    /// <summary>A mismatch has to tell the operator what to change: the name of the input
+    /// as it is written on the component, the value it holds and the value the board
+    /// reports.</summary>
+    [Theory]
+    [InlineData("P", "input L1 is 549.06mm", "Set L1 to 500")]
+    [InlineData("D", "input L2 is 457.23mm", "Set L2 to 400")]
+    [InlineData("R", "input reachMin is 235mm", "Set reachMin to 100")]
+    [InlineData("A", "inputs j1Min and j1Max are -41.1:295°", "Set j1Min to -45 and j1Max to 315")]
+    [InlineData("B", "inputs j3Min and j3Max are -151.2:-5°", "Set j3Min to -140 and j3Max to 140")]
+    public void KinematicsMismatch_NamesTheInputAndBothValues(string word, string first, string second)
+    {
+        var lim = new RobotLimits();
+        var m669 = new M669Parameters
+        {
+            P = word == "P" ? 500 : lim.L1,
+            D = word == "D" ? 400 : lim.L2,
+            AMin = word == "A" ? -45 : lim.J1Min,
+            AMax = word == "A" ? 315 : lim.J1Max,
+            BMin = word == "B" ? -140 : lim.J3Min,
+            BMax = word == "B" ? 140 : lim.J3Max,
+            R = word == "R" ? 100 : lim.ReachMin,
+            HasR = true,
+        };
+        var finding = Assert.Single(FirmwareLimitCheck.CompareKinematics(m669, lim));
+        Assert.Equal(Severity.Error, finding.Severity);
+        Assert.Contains("M669 " + word, finding.Message);
+        Assert.Contains(first, finding.Message);
+        Assert.Contains(second, finding.Message);
+    }
 }

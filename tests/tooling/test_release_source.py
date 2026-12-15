@@ -43,10 +43,13 @@ class SourceExportTests(unittest.TestCase):
         self.assertIn("@('build', 'Lugworm.sln', '-c', 'Release', '-m:1')", script)
         self.assertIn("@('test', 'Lugworm.sln', '-c', 'Release', '--no-build', '--no-restore', '-m:1')", script)
 
-    def test_release_runs_the_solution_not_only_the_net10_suite(self):
+    def test_release_runs_the_tooling_tests_with_the_dotnet_tests(self):
         script = read_script("release.ps1")
-        self.assertIsNotNone(re.search(r"dotnet test Lugworm\.sln -c Release", script),
-                             "Release must run the focused shipping-runtime project too")
+        self.assertIn("& python @('-m', 'unittest', 'discover', '-s', 'tests/tooling')", script)
+        dotnet_tests = script.index("'Release tests' | Out-Null")
+        staging = script.index("# ---- staging")
+        call = script.index("    Invoke-ToolingTests", dotnet_tests)
+        self.assertLess(call, staging, "the tooling tests must run before anything is staged")
 
     def test_every_solution_project_is_in_the_public_allowlist(self):
         paths = public_paths()

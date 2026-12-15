@@ -89,6 +89,11 @@ namespace Lugworm.Components
             new ParamSpec("arcSupport", "AS", "Allow G2/G3 arcs in job validation when true, or reject jobs containing arcs when false", "limits", PType.Boolean).HintBool(true),
             new ParamSpec("blockWarnings", "Bw", "Block upload and start on validation warnings when true (errors and mast clearance violations always block)", "limits", PType.Boolean),
             new ParamSpec("robot", "R", "Robot Definition text for job validation (unwired = Potterbot SCARA, Cartesian limits follow firmware unless wired)", "robot", PType.Text),
+            // appended last (saved documents): joint ranges, same names as the Robot Simulation component
+            new ParamSpec("j1Min", "1n", "J1 minimum angle in deg, corresponding to the firmware M669 A range. Used by SCARA machines only", "limits", PType.Number).Hint(-360, 0, -41.1, 1),
+            new ParamSpec("j1Max", "1x", "J1 maximum angle in deg, corresponding to the firmware M669 A range. Used by SCARA machines only", "limits", PType.Number).Hint(0, 360, 295, 1),
+            new ParamSpec("j3Min", "3n", "J3 minimum angle in deg, corresponding to the firmware M669 B range. Used by SCARA machines only", "limits", PType.Number).Hint(-180, 0, -151.2, 1),
+            new ParamSpec("j3Max", "3x", "J3 maximum angle in deg, corresponding to the firmware M669 B range. Used by SCARA machines only", "limits", PType.Number).Hint(-180, 180, -5, 1),
         };
 
         protected override IReadOnlyList<(string, string)> ToggleGroups => new[]
@@ -292,8 +297,12 @@ namespace Lugworm.Components
                         byte[] bytes = JobBytes();
                         var motionLines = new List<string>(_gcode);
                         bool blockMotionWarnings = _blockWarnings;
-                        RunGatedAction("uploading " + remote, includeJob: false, async (snap, client, ct) =>
+                        RunGatedAction("uploading " + remote, includeJob: true, async (snap, client, ct) =>
                         {
+                            // the remote name comes from the job name, so a re-upload of the
+                            // running job would overwrite the file the firmware is reading
+                            if (JobSafety.IsActiveJobFile(snap, remote))
+                                throw new DuetException("upload refused: " + remote + " is the file of the running job");
                             EnsureFirmwareSafe(snap, client, gate.InitialConfiguration);
                             string motionNotice = await CheckMotionAtGateAsync(client, motionLines,
                                 blockMotionWarnings, ct).ConfigureAwait(false);
@@ -644,6 +653,10 @@ namespace Lugworm.Components
             lim.YMin = GetNumber(DA, "yMin", lim.YMin);
             lim.YMax = GetNumber(DA, "yMax", lim.YMax);
             lim.CheckEnvelope = GetBool(DA, "checkEnvelope", lim.CheckEnvelope);
+            lim.J1Min = GetNumber(DA, "j1Min", lim.J1Min);
+            lim.J1Max = GetNumber(DA, "j1Max", lim.J1Max);
+            lim.J3Min = GetNumber(DA, "j3Min", lim.J3Min);
+            lim.J3Max = GetNumber(DA, "j3Max", lim.J3Max);
             lim.CalibratedHomePose = RobotModel.Default?.Def.CalibratedHomePose;
             lim.HomedArmMode = RobotModel.Default?.Def.HomedArmMode ?? lim.HomedArmMode;
             lim.RequireCalibratedHomePose = true;

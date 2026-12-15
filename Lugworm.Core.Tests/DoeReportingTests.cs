@@ -127,6 +127,20 @@ public class DoeReportingTests
     }
 
     [Fact]
+    public void Prior_without_own_bounds_is_described_with_the_factor_bounds_the_search_used()
+    {
+        var m = NoisyLine();
+        var goals = new[] { Goal.Parse("max", "y", 0, 6) };
+        var priors = new[] { Goal.Parse("low", "A", double.NaN, double.NaN) };
+        string report = DesirabilityOptimizer.Report(Recommendation(m), new[] { m }, goals, priors);
+        Assert.DoesNotContain("NaN", report);
+        Assert.Contains("prior: minimize  (1 at -1, 0 at 1, w=1)", report);
+        string narrowed = DesirabilityOptimizer.Report(Recommendation(m), new[] { m }, goals, priors,
+            new[] { -0.5 }, new[] { 0.5 });
+        Assert.Contains("prior: minimize  (1 at -0.5, 0 at 0.5, w=1)", narrowed);
+    }
+
+    [Fact]
     public void Power_sheet_is_additive_and_the_plan_sheet_is_unchanged()
     {
         var plan = DoeDesign.FullFactorial2(new[] { new FactorDef("speed", 10, 20), new FactorDef("pressure", 1, 2) });

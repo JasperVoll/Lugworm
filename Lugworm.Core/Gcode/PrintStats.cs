@@ -71,8 +71,7 @@ namespace Lugworm.Core.Gcode
         public static PrintStatsResult FromMoves(IReadOnlyList<ParsedMove> moves,
             double layerWidthMm, double layerHeightMm, double densityGCm3 = 2.0,
             double defaultFeedMmS = 25.0, double ramDiameterMm = 0, double accelMmS2 = 0,
-            IReadOnlyList<int>? layerIds = null, JointSpeedLimits? jointLimits = null,
-            double? defaultTravelFeedMmS = null)
+            IReadOnlyList<int>? layerIds = null, double? defaultTravelFeedMmS = null)
         {
             var r = new PrintStatsResult { Moves = moves.Count };
             if (moves.Count == 0) return r;
@@ -80,9 +79,7 @@ namespace Lugworm.Core.Gcode
             var accelPts = new List<Vec3>();
             var accelExt = new List<bool>();
             var accelFeeds = new List<double>();
-            double timeS = 0.0;
-            bool limiting = jointLimits != null && jointLimits.Active;
-            double jointTimeS = 0.0;
+            double timeS = 0.0, ePlus = 0.0;
             r.ZMinMm = double.MaxValue; r.ZMaxMm = double.MinValue;
             for (int mi = 0; mi < moves.Count; mi++)
             {
@@ -98,21 +95,15 @@ namespace Lugworm.Core.Gcode
                         move = Move.Arc(p0, p1, cx, cy, parsed.G == 2, radius);
                 }
                 double len = ArcTessellation.Length(move);
+                // an E-only move (pressure prime after a retract) restores pressure and
+                // deposits nothing, so only E along a real path counts as volume
                 if (len < 1e-9) continue;
+                ePlus += Math.Max(0, parsed.E);
                 // a travel without an F word takes the caller's travel feed when it gave one
                 double feed = parsed.F > 0 ? parsed.F / 60.0
                     : (parsed.Extrude ? defaultFeedMmS : defaultTravelFeedMmS ?? defaultFeedMmS * 2.0);
                 double t = len / Math.Max(feed, 0.1);
                 timeS += t;
-                if (limiting)
-                {
-                    // Joint samples include the start plus one endpoint per parsed move.
-                    // This keeps the first commanded segment inside the robot model.
-                    double capped = jointLimits!.CapFeed(mi, mi + 1, len, feed);
-                    if (capped < feed - 1e-9) r.JointLimitedSegments++;
-                    jointTimeS += len / Math.Max(capped, 0.1);
-                    feed = capped;
-                }
                 r.TotalLenMm += len;
                 r.ZMinMm = Math.Min(r.ZMinMm, Math.Min(p0.Z, p1.Z));
                 r.ZMaxMm = Math.Max(r.ZMaxMm, Math.Max(p0.Z, p1.Z));
@@ -138,17 +129,11 @@ namespace Lugworm.Core.Gcode
             if (accelMmS2 > 0 && accelPts.Count > 1)
                 r.TimeAccelMin = TrapezoidTimeS(accelPts, accelExt, accelFeeds,
                                                 defaultFeedMmS, defaultFeedMmS * 2.0, accelMmS2) / 60.0;
-            if (limiting)
-                r.JointLimitedTimeMin = accelMmS2 > 0 && accelPts.Count > 1
-                    ? TrapezoidTimeS(accelPts, accelExt, accelFeeds,
-                                     defaultFeedMmS, defaultFeedMmS * 2.0, accelMmS2) / 60.0
-                    : jointTimeS / 60.0;
             r.Layers = layerLen.Count;
             foreach (var kv in layerLen) r.PerLayer.Add((kv.Key, kv.Value.len, kv.Value.time));
             double w = Math.Max(layerWidthMm, 1e-3), h = Math.Max(layerHeightMm, 1e-3);
             r.VolumeCm3 = r.ExtrudeLenMm * w * h / 1000.0;
             r.MassG = r.VolumeCm3 * densityGCm3;
-            double ePlus = moves.Sum(m => Math.Max(0, m.E));
             if (ramDiameterMm > 0 && ePlus > 1e-9)
             {
                 double ramArea = Math.PI * ramDiameterMm * ramDiameterMm / 4.0;   // mm²
