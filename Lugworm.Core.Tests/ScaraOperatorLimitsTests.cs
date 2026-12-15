@@ -16,8 +16,12 @@ public class ScaraOperatorLimitsTests
 {
     static readonly Vec3 HomePose = new Vec3(200, -500, 400);
 
+    // Symmetric J3 range (the board's pre-2026-12-10 B-151.2:151.2) so a straight arm is
+    // inside the joint range and only the elbow margin can refuse it.
     static RobotLimits Limits() => new RobotLimits
     {
+        J3Min = -151.2,
+        J3Max = 151.2,
         ReachMin = 235.0,
         HomedArmMode = 1,
         CalibratedHomePose = HomePose,

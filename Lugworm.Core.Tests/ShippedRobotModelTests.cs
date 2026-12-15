@@ -90,9 +90,9 @@ public class ShippedRobotModelTests
     // ---- measured geometry: pivots, homes, firmware ranges ------------------
 
     [Theory]
-    [InlineData("J1", 0, 99.980388, 519.886900, 136.7483, -41.1, 319.1)]   // re-centred on the rail axis 2026-09-02
+    [InlineData("J1", 0, 99.980388, 519.886900, 136.7483, -41.1, 295)]   // re-centred on the rail axis 2026-09-02
     [InlineData("J2", 0, 99.980388, 49.9, 239.937263, 0, 400)]
-    [InlineData("J3", -414.149550, 489.596919, 542.386953, 126.9121, -151.2, 151.2)]
+    [InlineData("J3", -414.149550, 489.596919, 542.386953, 126.9121, -151.2, -5)]
     public void DrivenJointsAreUnchanged(string name, double px, double py, double pz,
                                          double home, double min, double max)
     {

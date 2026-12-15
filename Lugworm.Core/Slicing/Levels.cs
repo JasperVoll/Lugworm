@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using Lugworm.Core.Geometry;
 
 namespace Lugworm.Core.Slicing
 {
-    /// <summary>Layer height schedules (planar + adaptive). Port of clay_core_v2 §8.</summary>
+    /// <summary>Planar layer height schedule. Port of clay_core_v2 §8. The adaptive
+    /// schedule is <see cref="OverhangAdaptiveLevels"/>.</summary>
     public static class Levels
     {
         public static List<double> Planar(double zmin, double zmax, double first, double layerH)
@@ -13,77 +13,29 @@ namespace Lugworm.Core.Slicing
                 throw new ArgumentOutOfRangeException(nameof(layerH),
                     $"layer height must be > 0 (got {layerH})");
             double z0 = zmin + (first > 0 ? first : 0.5 * layerH);
+            // Same ceiling as adaptive slicing (OverhangAdaptiveLevels); checked before the
+            // loop, which would otherwise allocate until memory runs out.
+            if ((zmax - z0) / layerH > 100000)
+                throw new InvalidOperationException(
+                    "Planar slicing exceeds 100000 layers; increase the layer height or check the cone angle.");
+            // z0 + k*h instead of z += h, which drifts by k ulps and decided by chance
+            // whether a level lands on the top face (3 mm box at h = 0.3: yes, 30 mm: no).
+            // A level within TopEps of zmax counts as on the top face and is not sliced.
+            double top = zmax - TopEps(zmax);
             var levels = new List<double>();
-            double z = z0;
-            while (z < zmax) { levels.Add(z); z += layerH; }
+            for (int k = 0; ; k++)
+            {
+                double z = z0 + k * layerH;
+                if (!(z < top)) break;
+                levels.Add(z);
+            }
             return levels.Count > 0 ? levels : new List<double> { z0 };
         }
 
-        /// <summary>Variable layer height. slopeFn(z)->0..1 (1=steep/flat wall->hMax,
-        /// 0=shallow/overhang->hMin). Greedy march from the base up.</summary>
-        public static List<double> Adaptive(double zmin, double zmax, double first,
-                                            double hMin, double hMax, Func<double, double> slopeFn)
-        {
-            if (!(hMin > 0))
-                throw new ArgumentOutOfRangeException(nameof(hMin),
-                    $"minimum layer height must be > 0 (got {hMin})");
-            if (hMax < hMin)
-                throw new ArgumentOutOfRangeException(nameof(hMax),
-                    $"maximum layer height {hMax} must be >= minimum {hMin}");
-            double z = zmin + (first > 0 ? first : 0.5 * hMin);
-            var levels = new List<double>();
-            int guard = 0;
-            while (z < zmax && guard < 100000)
-            {
-                levels.Add(z);
-                double f = Math.Max(0.0, Math.Min(1.0, slopeFn(z)));
-                z += hMin + (hMax - hMin) * f;
-                guard++;
-            }
-            return levels.Count > 0 ? levels : new List<double> { zmin + 0.5 * hMin };
-        }
-
-        /// <summary>Slope field for <see cref="Adaptive"/> from a triangle mesh: the
-        /// area-weighted mean of 1-|n.z| per Z band (0 = flat, 1 = vertical). Faces that
-        /// are exactly horizontal (caps, flat tops) are skipped - they never form a
-        /// printed wall and would otherwise pull the band toward "flat" and force
-        /// hMin where the wall is vertical. Empty bands borrow the nearest filled one.</summary>
-        public static Func<double, double> SlopeFromMesh(IReadOnlyList<Vec3> V,
-                                                         IReadOnlyList<(int a, int b, int c)> F,
-                                                         int bins = 32)
-        {
-            double zmin = double.MaxValue, zmax = double.MinValue;
-            foreach (var v in V) { if (v.Z < zmin) zmin = v.Z; if (v.Z > zmax) zmax = v.Z; }
-            double span = Math.Max(zmax - zmin, 1e-6);
-            var wsum = new double[bins];
-            var fsum = new double[bins];
-            foreach (var (a, b, c) in F)
-            {
-                Vec3 p = V[a], q = V[b], r = V[c];
-                double ux = q.X - p.X, uy = q.Y - p.Y, uz = q.Z - p.Z;
-                double vx = r.X - p.X, vy = r.Y - p.Y, vz = r.Z - p.Z;
-                double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-                double len = Math.Sqrt(nx * nx + ny * ny + nz * nz);   // 2 x area
-                if (len <= 1e-12) continue;
-                double anz = Math.Abs(nz) / len;
-                if (anz > 0.9999) continue;   // horizontal cap
-                double cz = (p.Z + q.Z + r.Z) / 3.0;
-                int bi = Math.Min(bins - 1, Math.Max(0, (int)((cz - zmin) / span * bins)));
-                wsum[bi] += len;
-                fsum[bi] += len * (1.0 - anz);
-            }
-            var f = new double?[bins];
-            for (int i = 0; i < bins; i++) if (wsum[i] > 0) f[i] = fsum[i] / wsum[i];
-            return z =>
-            {
-                int bi = Math.Min(bins - 1, Math.Max(0, (int)((z - zmin) / span * bins)));
-                for (int d = 0; d < bins; d++)
-                {
-                    if (bi - d >= 0 && f[bi - d].HasValue) return f[bi - d]!.Value;
-                    if (bi + d < bins && f[bi + d].HasValue) return f[bi + d]!.Value;
-                }
-                return 1.0;   // no sloped face anywhere: behave like a vertical wall
-            };
-        }
+        /// <summary>Tolerance for "this level is on the top face": 1e-9 relative to the
+        /// part's Z scale (1 nm for a part below 1 m). Round-off of a level sum is
+        /// ~1e-16 relative, so this is ~1e6 ulps above it and still far below any
+        /// printable layer height.</summary>
+        internal static double TopEps(double zmax) => 1e-9 * Math.Max(1.0, Math.Abs(zmax));
     }
 }

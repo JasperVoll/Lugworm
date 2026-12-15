@@ -118,6 +118,13 @@ namespace Lugworm.Core.Duet
             lexError = null;
             string trimmed = (text ?? "").Trim();
             if (trimmed.Length == 0) return TerminalRoute.Refused;
+            // The raw text is sent as is and the board runs every line in it, so only the
+            // first line would have been classified.
+            if (HasControlCharacter(trimmed))
+            {
+                lexError = "one line only: line breaks and control characters are refused";
+                return TerminalRoute.Refused;
+            }
             // Klipper extended commands never lex; a fixed set is classified by name
             // (read-only queries diagnostic, the rest advanced), everything else refused
             if (KlipperCommands.TryGetName(trimmed, out string extended))
@@ -133,6 +140,15 @@ namespace Lugworm.Core.Duet
             return TerminalRoute.Refused;
         }
 
+        /// <summary>True when the text holds a line break or another control character
+        /// (tab excepted). Such text is never one G-code line.</summary>
+        public static bool HasControlCharacter(string text)
+        {
+            foreach (char c in text)
+                if (char.IsControl(c) && c != '\t') return true;
+            return false;
+        }
+
         /// <summary>True while an advanced press is still inside its confirmation window.</summary>
         public static bool IsConfirmArmed(DateTime confirmUntilUtc, DateTime nowUtc)
             => nowUtc < confirmUntilUtc;
@@ -146,9 +162,12 @@ namespace Lugworm.Core.Duet
         /// D4 predicate (Halted/Off) here. The hidden Terminal component passes true, which
         /// is its unchanged 2.6.0 behaviour.</param>
         /// <param name="resetRefusal">Reason shown when <paramref name="resetAllowed"/> is false.</param>
+        /// <param name="armedText">The trimmed line the open window was armed for; a press
+        /// with different text arms again instead of sending. Null skips the comparison.</param>
         public static TerminalVerdict Decide(string? text, DateTime confirmUntilUtc, DateTime nowUtc,
                                              bool resetAllowed = true,
-                                             string resetRefusal = "reset (M999) is only allowed while the machine is halted or off")
+                                             string resetRefusal = "reset (M999) is only allowed while the machine is halted or off",
+                                             string? armedText = null)
         {
             string trimmed = (text ?? "").Trim();
             if (trimmed.Length == 0)
@@ -172,7 +191,8 @@ namespace Lugworm.Core.Duet
 
             // The first press arms the window and sends nothing; the second press inside
             // the window is the send gate.
-            if (!IsConfirmArmed(confirmUntilUtc, nowUtc))
+            if (!IsConfirmArmed(confirmUntilUtc, nowUtc)
+                || (armedText != null && !string.Equals(armedText.Trim(), trimmed, StringComparison.Ordinal)))
                 return new TerminalVerdict(TerminalSendDecision.Arm, route,
                                            "armed - press Send again to confirm", line, trimmed);
 

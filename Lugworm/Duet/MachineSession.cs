@@ -113,7 +113,9 @@ namespace Lugworm.Duet
         public MachineSession(string host, string password)
         {
             Host = host; _password = password;
-            _retentionLog.Configure(new PrintLogOptions(true, 5, 50000, 0));
+            // Rows go to the retention files as Observe and Finish return them; nothing here
+            // reads the recorder's in-memory rows, so it keeps one instead of 50,000.
+            _retentionLog.Configure(new PrintLogOptions(true, 5, 1, 0));
         }
 
         /// <summary>The transport this session speaks: Duet RRF HTTP.</summary>
@@ -850,46 +852,57 @@ namespace Lugworm.Duet
                         UpdateRecovery(r => RecoveryReducer.TransportLost(r, Flatten(ex)));
                         _trust = MachineTrust.Unknown;   // reconnect must reprobe identity (AUD-SAF-004)
                         SetState(DuetConnState.Reconnecting, Flatten(ex));
-                        try { await Task.Delay(backoffMs, ct).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
-                        backoffMs = Math.Min(backoffMs * 2, 10000);
-                        try
+                        // Retry until connect, reply polling and the identity check have all
+                        // succeeded. Falling back to plain polling after one failed attempt let
+                        // a poll succeed on a half-reconnected client (401 re-auth, a board
+                        // without a password): Connected, but trust Unknown for good.
+                        bool cancelled = false;
+                        while (true)
                         {
-                            ForgetArmConfiguration("reconnecting", preservePendingHome: false,
-                                keepJobCarry: true, keepReconnectCarry: true);
-                            await client.ConnectAsync(ct).ConfigureAwait(false);
-                            await client.BeginReplyPollingAsync(ct).ConfigureAwait(false);
-                            ForgetArmConfiguration("reconnected, checking that the machine did not move",
-                                preservePendingHome: false, keepJobCarry: true, keepReconnectCarry: true);
-                            lock (_configurationLock) _reconnectCheckPending = true;
-                            EvaluateTrust(client);
-                            AppendLog("reconnected");
-                            _lastReconnectFailure = null;
-                            NoteDiagnostic("reconnect completed on connection generation "
-                                + client.ConnectionGeneration.ToString(CultureInfo.InvariantCulture));
-                            if (!client.MotionBaselineProbed)
-                                AppendLog("motion baseline unverified - " + client.Capabilities.MotionBaselineSource + " could not be read; motion-limit checks are skipped");
-                            else
+                            try { await Task.Delay(backoffMs, ct).ConfigureAwait(false); } catch (OperationCanceledException) { cancelled = true; break; }
+                            backoffMs = Math.Min(backoffMs * 2, 10000);
+                            try
                             {
-                                AppendLog("motion baseline verified from " + client.Capabilities.MotionBaselineSource);
-                                foreach (string warning in client.MotionBaseline!.Warnings)
-                                    AppendLog("motion baseline note: " + warning);
+                                ForgetArmConfiguration("reconnecting", preservePendingHome: false,
+                                    keepJobCarry: true, keepReconnectCarry: true);
+                                await client.ConnectAsync(ct).ConfigureAwait(false);
+                                await client.BeginReplyPollingAsync(ct).ConfigureAwait(false);
+                                ForgetArmConfiguration("reconnected, checking that the machine did not move",
+                                    preservePendingHome: false, keepJobCarry: true, keepReconnectCarry: true);
+                                lock (_configurationLock) _reconnectCheckPending = true;
+                                EvaluateTrust(client);
+                                AppendLog("reconnected");
+                                _lastReconnectFailure = null;
+                                NoteDiagnostic("reconnect completed on connection generation "
+                                    + client.ConnectionGeneration.ToString(CultureInfo.InvariantCulture));
+                                if (!client.MotionBaselineProbed)
+                                    AppendLog("motion baseline unverified - " + client.Capabilities.MotionBaselineSource + " could not be read; motion-limit checks are skipped");
+                                else
+                                {
+                                    AppendLog("motion baseline verified from " + client.Capabilities.MotionBaselineSource);
+                                    foreach (string warning in client.MotionBaseline!.Warnings)
+                                        AppendLog("motion baseline note: " + warning);
+                                }
+                                break;
+                            }
+                            catch (OperationCanceledException) { cancelled = true; break; }
+                            // Broad because the failure can come from the transport, the identity
+                            // probe or the baseline read. The real reason (a 401, a refused
+                            // identity) is logged once per distinct reason, not every round.
+                            catch (Exception reconnectEx)
+                            {
+                                client.EndReplyPolling();
+                                // the outage clock only advances when called
+                                FinishRetentionAfterConnectionLoss();
+                                string reason = Flatten(reconnectEx);
+                                if (!string.Equals(reason, _lastReconnectFailure, StringComparison.Ordinal))
+                                {
+                                    _lastReconnectFailure = reason;
+                                    AppendLog("reconnect failed: " + reason);
+                                }
                             }
                         }
-                        catch (OperationCanceledException) { break; }
-                        // best effort: one reconnect attempt. Broad because the failure can
-                        // come from the transport, the identity probe or the baseline read.
-                        // The next poll reports a different error (not connected), so the
-                        // real reason (a 401, a refused identity) is logged here, once per
-                        // distinct reason rather than on every backoff round.
-                        catch (Exception reconnectEx)
-                        {
-                            string reason = Flatten(reconnectEx);
-                            if (!string.Equals(reason, _lastReconnectFailure, StringComparison.Ordinal))
-                            {
-                                _lastReconnectFailure = reason;
-                                AppendLog("reconnect failed: " + reason);
-                            }
-                        }
+                        if (cancelled) break;
                     }
                 }
             }
@@ -1614,7 +1627,9 @@ namespace Lugworm.Duet
             finally { _cmdLock.Release(); }
         }
 
-        public async Task EmergencyStopAsync()
+        /// <param name="stopBegun">True only when the caller has just called
+        /// <see cref="BeginEmergencyStop"/> itself (the console's E-STOP).</param>
+        public async Task EmergencyStopAsync(bool stopBegun = false)
         {
             var client = _client;
             if (client == null)
@@ -1629,8 +1644,14 @@ namespace Lugworm.Duet
             // The queue is cleared and the stop recorded before anything goes out, so a
             // motion command that was only waiting its turn can never dispatch into a
             // machine that is being stopped. A caller that already pressed the console's
-            // E-STOP has done this; any other caller gets it here.
-            if (!Recovery.StopRequested) BeginEmergencyStop();
+            // E-STOP has done this; any other caller gets it here. StopRequested stays set
+            // until homing completes, so a second stop during recovery (say, during G28)
+            // must still cancel the queue - only the recording is not repeated.
+            if (!stopBegun)
+            {
+                if (!Recovery.StopRequested) BeginEmergencyStop();
+                else CancelQueuedCommands("emergency stop");
+            }
             AppendLog("!! M112 EMERGENCY STOP");
             try
             {

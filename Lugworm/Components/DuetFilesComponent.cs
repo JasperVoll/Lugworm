@@ -75,15 +75,7 @@ namespace Lugworm.Components
         }
 
         static bool IsActiveJobFile(ObjectModelSnapshot? snap, string path)
-        {
-            if (snap?.Job?.FileName == null) return false;
-            var st = snap.Status;
-            bool jobLive = st == MachineStatus.Processing || st == MachineStatus.Simulating
-                        || st == MachineStatus.Paused || st == MachineStatus.Pausing
-                        || st == MachineStatus.Resuming || st == MachineStatus.Cancelling;
-            return jobLive && string.Equals(snap.Job.FileName.Trim(), path,
-                StringComparison.OrdinalIgnoreCase);
-        }
+            => JobSafety.IsActiveJobFile(snap, path);
 
         // ---- capsules --------------------------------------------------------------
 

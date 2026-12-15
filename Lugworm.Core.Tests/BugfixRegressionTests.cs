@@ -55,18 +55,20 @@ public class BugfixRegressionTests
         Assert.Throws<ArgumentOutOfRangeException>(() => Levels.Planar(0, 100, 0, h));
     }
 
-    [Fact]
-    public void LevelsAdaptive_ZeroHMin_Throws()
+    // A 90 deg cone shears the top to ~1e18 mm; a 1e-6 mm layer on a 300 mm part asks
+    // for 3e8 levels. Both used to run out of memory inside the solve.
+    [Theory]
+    [InlineData(1.633e18, 3.0)]
+    [InlineData(300.0, 1e-6)]
+    public void LevelsPlanar_TooManyLayers_ThrowsInsteadOfExhaustingMemory(double zmax, double h)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => Levels.Adaptive(0, 100, 0, 0.0, 3.0, _ => 0.0));
+        Assert.Throws<InvalidOperationException>(() => Levels.Planar(0, zmax, h, h));
     }
 
     [Fact]
-    public void LevelsAdaptive_HMaxBelowHMin_Throws()
+    public void LevelsPlanar_AtTheLayerCap_StillSlices()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => Levels.Adaptive(0, 100, 0, 2.0, 1.0, _ => 0.5));
+        Assert.Equal(100000, Levels.Planar(0, 100000, 0, 1.0).Count);
     }
 
     // ---- B4: SCARA IK never reports Valid with NaN joints ------------------

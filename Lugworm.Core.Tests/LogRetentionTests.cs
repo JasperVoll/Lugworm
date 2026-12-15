@@ -17,10 +17,14 @@ sealed class FakeFileSystem : IRetentionFileSystem
     public readonly HashSet<string> Dirs = new(StringComparer.Ordinal);
     public Func<string, bool> FailWrite = _ => false;
     public Func<string, bool> AmbiguousAppend = _ => false;
+    /// <summary>Runs before every append: lets a test act while a sync is mid-flight.</summary>
+    public Action<string> BeforeAppend = _ => { };
     public int Appends;
 
     public string Combine(string a, string b) => a.TrimEnd('/') + "/" + b;
-    public bool FileExists(string path) => Files.ContainsKey(path);
+    /// <summary>Existence probes so far: each one is a round trip on a network share.</summary>
+    public int FileExistsCalls;
+    public bool FileExists(string path) { FileExistsCalls++; return Files.ContainsKey(path); }
     public bool DirectoryExists(string path) => Dirs.Contains(path);
     public void CreateDirectory(string path)
     {
@@ -43,6 +47,7 @@ sealed class FakeFileSystem : IRetentionFileSystem
     }
     public void Append(string path, byte[] data)
     {
+        BeforeAppend(path);
         if (FailWrite(path)) throw new System.IO.IOException("cannot write " + path);
         Appends++;
         if (!Files.TryGetValue(path, out var f)) Files[path] = f = new List<byte>();
@@ -228,6 +233,38 @@ public class LogRetentionTests
         Assert.Equal("a\nb\n", fs.Text(other + "/" + id + "-2/print.csv"));
     }
 
+    [Theory]
+    [InlineData(false)]   // the sync in flight succeeds
+    [InlineData(true)]    // the sync in flight fails
+    public void A_destination_changed_during_a_sync_is_the_one_the_next_sync_uses(bool inFlightFails)
+    {
+        var fs = new FakeFileSystem();
+        var c = New(fs);
+        c.SetDestination(Dest);
+        c.SetKeepAll(true);
+        string id = c.BeginJob("job.gcode");
+        c.AppendRecord("a");
+
+        // the operator picks a new folder while the worker is writing to the old one
+        const string other = "//nas/archive";
+        bool changed = false;
+        fs.BeforeAppend = p =>
+        {
+            if (changed || !p.StartsWith(Dest, StringComparison.Ordinal)) return;
+            changed = true;
+            c.SetDestination(other);
+        };
+        if (inFlightFails) fs.AmbiguousAppend = p => p.StartsWith(Dest, StringComparison.Ordinal);
+        c.SyncOnce();
+        Assert.True(changed);
+
+        fs.AmbiguousAppend = _ => false;
+        c.Retry();
+        c.SyncOnce();
+        Assert.Equal(other + "/" + id, Only(c).DestinationDirectory);
+        Assert.Equal("a\n", fs.Text(other + "/" + id + "/print.csv.partial"));
+    }
+
     [Fact]
     public void Save_this_job_promotes_a_temporary_active_or_complete_job()
     {
@@ -391,6 +428,27 @@ public class LogRetentionTests
         c.AppendRecord("h"); c.AppendRecord("1");
         c.ExportCopy(id, "C:/out/copy.csv");
         Assert.Equal("h\n1\n", fs.Text("C:/out/copy.csv"));
+    }
+
+    [Theory]
+    [InlineData(true, false)]    // the saved print.csv at the destination
+    [InlineData(true, true)]     // the same file, spelled differently
+    [InlineData(false, false)]   // the staged print.csv of an unsaved job
+    public void Export_copy_onto_its_own_source_is_refused_and_the_log_survives(bool saved, bool respelled)
+    {
+        var fs = new FakeFileSystem();
+        var c = New(fs);
+        if (saved) { c.SetDestination(Dest); c.SetKeepAll(true); }
+        string id = c.BeginJob("a.gcode");
+        c.AppendRecord("h"); c.AppendRecord("1");
+        c.CompleteJob();
+        if (saved) { Assert.True(c.SyncOnce()); Assert.Equal(LogRetentionState.Saved, Only(c).State); }
+        string source = (saved ? Dest : Root) + "/" + id + "/print.csv";
+        string target = respelled ? source.ToUpperInvariant().Replace('/', '\\') : source;
+
+        var ex = Assert.Throws<InvalidOperationException>(() => c.ExportCopy(id, target));
+        Assert.Contains("itself", ex.Message);
+        Assert.Equal("h\n1\n", fs.Text(source));
     }
 
     [Fact]

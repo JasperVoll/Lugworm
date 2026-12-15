@@ -296,6 +296,11 @@ namespace Lugworm.Components
             new ParamSpec("feed", "F", "Jog feedrate, mm/s (capped at " +
                 JogFeedCeiling.ToString("0", CultureInfo.InvariantCulture) + ")", "jog", PType.Number)
                 .Hint(1, JogFeedCeiling, 20, 0),
+            // appended last (saved documents): joint ranges, same names as the Jog and Print components
+            new ParamSpec("j1Min", "1n", "J1 minimum angle in deg, corresponding to the firmware M669 A range. Used by SCARA machines only", "limits", PType.Number).Hint(-360, 0, -41.1, 1),
+            new ParamSpec("j1Max", "1x", "J1 maximum angle in deg, corresponding to the firmware M669 A range. Used by SCARA machines only", "limits", PType.Number).Hint(0, 360, 295, 1),
+            new ParamSpec("j3Min", "3n", "J3 minimum angle in deg, corresponding to the firmware M669 B range. Used by SCARA machines only", "limits", PType.Number).Hint(-180, 0, -151.2, 1),
+            new ParamSpec("j3Max", "3x", "J3 maximum angle in deg, corresponding to the firmware M669 B range. Used by SCARA machines only", "limits", PType.Number).Hint(-180, 180, -5, 1),
         };
 
         protected override IReadOnlyList<(string, string)> ToggleGroups => new[]
@@ -628,6 +633,10 @@ namespace Lugworm.Components
             lim.YMin = GetNumber(DA, "yMin", lim.YMin);
             lim.YMax = GetNumber(DA, "yMax", lim.YMax);
             lim.CheckEnvelope = GetBool(DA, "checkEnvelope", lim.CheckEnvelope);
+            lim.J1Min = GetNumber(DA, "j1Min", lim.J1Min);
+            lim.J1Max = GetNumber(DA, "j1Max", lim.J1Max);
+            lim.J3Min = GetNumber(DA, "j3Min", lim.J3Min);
+            lim.J3Max = GetNumber(DA, "j3Max", lim.J3Max);
             lim.CalibratedHomePose = Lugworm.Robot.RobotModel.Default?.Def.CalibratedHomePose;
             lim.HomedArmMode = Lugworm.Robot.RobotModel.Default?.Def.HomedArmMode ?? lim.HomedArmMode;
             lim.RequireCalibratedHomePose = true;
@@ -1696,10 +1705,14 @@ namespace Lugworm.Components
         {
             UploadRecord? uploaded = null;
             bool warned = false;
-            Dispatch("uploading " + bundle.RemotePath, false, async (snap, client, ct) =>
+            Dispatch("uploading " + bundle.RemotePath, true, async (snap, client, ct) =>
             {
                 // This transaction body is shared with the scheduler. Keep its order in sync
                 // with the existing Upload action and review every gate before merging.
+                // The remote name comes from the job name, so a re-upload of the running job
+                // would overwrite the file the firmware is reading.
+                if (JobSafety.IsActiveJobFile(snap, bundle.RemotePath))
+                    throw new DuetException("upload refused: " + bundle.RemotePath + " is the file of the running job");
                 JobSafety.EnsureFirmwareSafe(snap, client, bundle.Limits, bundle.Mechanism,
                     bundle.Session.ArmConfiguration, bundle.Gate.InitialConfiguration, bundle.ProfileError,
                     jobHomesFirst: bundle.Gate.HomesFirst);
@@ -2017,7 +2030,7 @@ namespace Lugworm.Components
             {
                 try
                 {
-                    await session.EmergencyStopAsync().ConfigureAwait(false);
+                    await session.EmergencyStopAsync(stopBegun: true).ConfigureAwait(false);
                     // An acknowledgement, not a verified stop: the console says which.
                     Finish(projector, "M112 acknowledged by the board. Confirm the machine stopped, then press Reset",
                            null, false, epoch);
@@ -2123,12 +2136,14 @@ namespace Lugworm.Components
                 var configuration = session.ArmConfiguration;
                 if (!cartesian && !configuration.Known)
                     throw new DuetException("jog refused: arm configuration is unknown. Complete a verified home first");
+                var confirm = await client.GetSnapshotAsync(false, ct);
                 var plan = JogPlanner.Plan(snap,
                     new JogRequest { Dx = dx * step, Dy = dy * step, Dz = dz * step, FeedMmS = feed },
                     lim, elbow, maxFeedMmS: JogFeedCeiling,
                     notBeforeUtc: _lastCmdSentUtc, maintenanceOverride: armed,
                     sessionConfiguration: cartesian ? (ArmConfiguration?)null : configuration,
-                    mechanism: cartesian ? RobotMechanism.Cartesian : RobotMechanism.Scara);
+                    mechanism: cartesian ? RobotMechanism.Cartesian : RobotMechanism.Scara,
+                    confirmSnapshot: confirm);
                 if (!plan.Ok) throw new DuetException("jog refused: " + plan.RefusalReason);
                 string warn = plan.Warnings.Count > 0 ? "  [" + string.Join(". ", plan.Warnings) + "]" : "";
                 var shown = ToRhinoPoint(new Vec3(plan.TargetX, plan.TargetY, plan.TargetZ));
@@ -2299,7 +2314,8 @@ namespace Lugworm.Components
             var verdict = TerminalPolicy.Decide(line, state.TerminalConfirmUntilUtc, DateTime.UtcNow,
                                                 resetDecision.Allowed,
                                                 "reset (" + state.ResetCommand + ") refused: "
-                                                + (resetDecision.Refusal ?? "not permitted right now"));
+                                                + (resetDecision.Refusal ?? "not permitted right now"),
+                                                state.TerminalArmedText);
             if (verdict.Decision == TerminalSendDecision.Refuse)
             {
                 projector.Apply(st => PrintConsoleReducer.ActionFinished(st, null, verdict.Reason));
@@ -2777,16 +2793,17 @@ namespace Lugworm.Components
 
         /// <summary>Keeps a selection honest against a retention list that moved under it:
         /// a discarded or deleted archive must say so on the row rather than leave a
-        /// reprint armed against bytes that are gone.</summary>
+        /// reprint armed against bytes that are gone. A run that is no longer listed keeps
+        /// its selection: the list holds the newest runs only, so reprinting the oldest one
+        /// pushes it off the list, and its bytes were verified when it was loaded.</summary>
         void RefreshRunSelection()
         {
             var run = _historyRun;
             if (run == null) return;
             var current = RecentPrints.Find(_projector.State.RecentRuns, run.Id);
-            string? note = current == null
-                ? "the log of this run is gone. Its archive can no longer be verified, so it cannot be printed again"
-                : ReprintPolicy.RefuseSelection(current) ?? ReprintPolicy.Warn(current, CurrentMachineContext());
-            var shown = current ?? run;
+            if (current == null) return;
+            string? note = ReprintPolicy.RefuseSelection(current) ?? ReprintPolicy.Warn(current, CurrentMachineContext());
+            var shown = current;
             if (ReferenceEquals(shown, _projector.State.SelectedRun)
                 && string.Equals(note, _projector.State.RunSelectionNote, StringComparison.Ordinal)) return;
             _historyRun = shown;

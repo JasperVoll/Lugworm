@@ -429,6 +429,40 @@ public class DuetClientTests
     }
 
     [Fact]
+    public async Task LiveMotionQuery_LateReplyOfThePreviousQuery_IsNotReadAsTheNextKind()
+    {
+        // M203 answers after its 2 s wait, so its text lands while M201 is waiting.
+        // Read as accelerations it would report a spurious "M201 X6000".
+        var fake = WithConnect();
+        using var c = Make(fake);
+        await c.ConnectAsync(CancellationToken.None);
+
+        int seq = 5;
+        string pending = "";
+        fake.On("rr_model?key=seqs.reply",
+            _ => FakeDuet.Json("{\"key\":\"seqs.reply\",\"result\":" + seq + "}")(_));
+        fake.On("rr_gcode", request =>
+        {
+            string uri = Uri.UnescapeDataString(request.RequestUri!.Query);
+            if (uri.Contains("M201")) { pending = "Max speeds (mm/min): X6000.0, Y6000.0, Z1500.0, E75.0"; seq++; }
+            else if (uri.Contains("M566")) { pending = "Maximum jerk rates (mm/min): X600.0, Y600.0, Z60.0, E300.0"; seq++; }
+            return FakeDuet.Json("{\"buff\":250}")(request);
+        });
+        fake.On("rr_reply", request =>
+        {
+            string text = pending;
+            pending = "";
+            return FakeDuet.Text(text)(request);
+        });
+
+        LiveMotionState? state = await c.QueryLiveMotionStateAsync(CancellationToken.None);
+
+        Assert.NotNull(state);
+        Assert.Null(state!.X.Acceleration);
+        Assert.Equal(10.0, state.X.Jerk!.Value, 6);
+    }
+
+    [Fact]
     public async Task EmergencyStop_DeadSession_ReconnectsAndRepeats()
     {
         var fake = new FakeDuet();

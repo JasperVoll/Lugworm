@@ -27,7 +27,8 @@ namespace Lugworm.Core.Clipping
             {
                 if (poly == null || poly.Count < minPts) continue;
                 int distinct = 0;
-                for (int i = 0; i < poly.Count; i++)
+                // only 'at least 3 distinct' matters: stop counting there (was O(n^2) per ring)
+                for (int i = 0; i < poly.Count && distinct < 3; i++)
                 {
                     bool seen = false;
                     for (int j = 0; j < i; j++)

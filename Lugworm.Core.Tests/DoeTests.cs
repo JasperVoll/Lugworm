@@ -299,6 +299,7 @@ namespace Lugworm.Core.Tests
         [InlineData(7, 8, 8, 4)]
         [InlineData(8, -1, 16, 4)]
         [InlineData(9, 16, 16, 5)]
+        [InlineData(9, -1, 16, 5)]   // no 8-run design for 9 factors: auto takes the Res III 16-run one
         public void FractionalFactorial_BalancedOrthogonalAndGeneratorsHold(int k, int target, int runs, int p)
         {
             var plan = DoeDesign.FractionalFactorial2(Factors(k), target);
@@ -483,6 +484,20 @@ namespace Lugworm.Core.Tests
             Assert.Equal(0.5, mn.D(250), 9);
         }
 
+        // observed range [7.5, 9.5]: a default-bounded target outside it widens the bounds
+        // to [7, 9.5], so d = (9.5 - y) / 2.5 above the target; an explicit range stays as given
+        [Theory]
+        [InlineData("target=7", 7.0, 1.0)]
+        [InlineData("target=7", 7.2, 0.92)]
+        [InlineData("target=7", 7.5, 0.8)]
+        [InlineData("target=7", 6.9, 0.0)]
+        [InlineData("target=7 in 7.5..9.5", 7.2, 0.0)]
+        public void Goal_TargetOutsideObservedRange_ScoresByDistanceToTarget(string text, double y, double d)
+        {
+            var g = Goal.Parse(text, "width", 7.5, 9.5);
+            Assert.Equal(d, g.D(y), 9);
+        }
+
         [Fact]
         public void Optimize_FindsKnownOptimum()
         {
@@ -587,6 +602,42 @@ namespace Lugworm.Core.Tests
             Assert.True(tc.ColumnIndex("layer_width_mm") >= 0);
             File.Delete(px);
             File.Delete(pc);
+        }
+
+        [Fact]
+        public void RsmReport_DataSheet_KeepsEachResponseBesideItsOwnRun()
+        {
+            // A = 10u + v with run 3 blank, B = 100u + v complete: each fit drops its own rows
+            var x = new[] { new[] { 1.0, 2 }, new[] { 2.0, 5 }, new[] { 3.0, 1 }, new[] { 4.0, 4 }, new[] { 5.0, 3 } };
+            var yA = new[] { 12.0, 25, double.NaN, 44, 53 };
+            var yB = new[] { 102.0, 205, 301, 404, 503 };
+            var names = new[] { "u", "v" };
+            var models = new[]
+            {
+                RsmFitter.Fit("A", names, new[] { 1.0, 1 }, new[] { 5.0, 5 }, null, x, yA, RsmModelType.Linear),
+                RsmFitter.Fit("B", names, new[] { 1.0, 1 }, new[] { 5.0, 5 }, null, x, yB, RsmModelType.Linear),
+            };
+            var p = Tmp("rsm.xlsx");
+            DoeExport.RsmToXlsx(models, p);
+
+            var grid = XlsxReader.ReadSheet(p, "Data");
+            string Cell(int r, int c) => c < grid[r].Length ? grid[r][c] : "";
+            var header = grid[1];
+            foreach (var (resp, scale, count) in new[] { ("A", 10.0, 4), ("B", 100.0, 5) })
+            {
+                int cy = Array.IndexOf(header, resp);
+                int cu = Array.LastIndexOf(header, "u", cy), cv = Array.LastIndexOf(header, "v", cy);
+                int seen = 0;
+                for (int r = 2; r < grid.Length; r++)
+                {
+                    if (Cell(r, cy).Length == 0) continue;
+                    double u = TableIo.ParseNum(Cell(r, cu))!.Value, v = TableIo.ParseNum(Cell(r, cv))!.Value;
+                    Assert.Equal(scale * u + v, TableIo.ParseNum(Cell(r, cy))!.Value, 9);
+                    seen++;
+                }
+                Assert.Equal(count, seen);
+            }
+            File.Delete(p);
         }
 
         [Fact]

@@ -124,7 +124,7 @@ public class NestingTests
             Square(40), Circle(0, 0, 10),
         });
         var polys = oriented.Select(r => (IReadOnlyList<Vec3>)r).ToList();
-        var zig = Infill.Zigzag(polys, 4.0, 0.0, 0.0);
+        var zig = Infill.ZigzagSpans(polys, 4.0, 0.0, 0.0, out _).SelectMany(span => span).ToList();
         Assert.True(zig.Count > 10);
         // span ENDPOINTS must never sit inside the hole (the connector jumps between
         // spans are a separate known limitation, see audit)

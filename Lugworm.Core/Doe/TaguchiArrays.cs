@@ -34,9 +34,8 @@ namespace Lugworm.Core.Doe
             foreach (int fi in order)
             {
                 int want = factors[fi].Levels <= 2 ? 2 : 3;
-                int col = Array.FindIndex(colLevels, c => c == want);
                 // find first unused col of matching level, else any unused col of ≥ level
-                col = -1;
+                int col = -1;
                 for (int cIdx = 0; cIdx < colLevels.Length; cIdx++)
                     if (!used[cIdx] && colLevels[cIdx] == want) { col = cIdx; break; }
                 if (col < 0)

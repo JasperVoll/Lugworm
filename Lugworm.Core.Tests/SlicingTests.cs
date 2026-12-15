@@ -40,11 +40,20 @@ public class SlicingTests
         Assert.True(lv[^1] < 10.0);
     }
 
-    [Fact]
-    public void AdaptiveLevels_ConstantSlope_UniformStep()
+    // first = h = 0.3 accumulated by z += h lands the 10th level on the top face of a
+    // 3 mm box (2.9999999999999996 < 3) but stops a 30 mm box at 29.7; both must stop
+    // one layer below the top, while a level a micron below the top is still sliced.
+    [Theory]
+    [InlineData(0, 3, 0.3, 0.3, 9, 2.7)]
+    [InlineData(0, 30, 0.3, 0.3, 99, 29.7)]
+    [InlineData(0, 3.000001, 0.3, 0.3, 10, 3.0)]
+    public void PlanarLevels_TopFaceDecisionIsFreeOfFloatDrift(double zmin, double zmax,
+        double first, double h, int count, double last)
     {
-        var lv = Levels.Adaptive(0, 10, 0, 0.5, 1.5, z => 0.5);  // f=0.5 -> step 1.0
-        Assert.True(lv.Count >= 9);
+        var lv = Levels.Planar(zmin, zmax, first, h);
+        Assert.Equal(count, lv.Count);
+        Assert.Equal(last, lv[^1], 9);
+        Assert.All(lv, z => Assert.True(z < zmax));
     }
 
     // ---- iso-contours (mirror t_iso) ----
@@ -75,14 +84,5 @@ public class SlicingTests
         var pl = rings.OrderByDescending(r => r.Count).First();
         Assert.All(pl, p => Assert.True(Math.Abs(p.X - 5.0) < 1e-6));
         Assert.True(pl.Max(p => p.Y) - pl.Min(p => p.Y) > 9.0);
-    }
-
-    [Fact]
-    public void IsoLayers_ProducesMultiple()
-    {
-        var (V, F) = GridMesh(11, 11, 1.0);
-        var scalar = V.Select(v => v.X).ToList();
-        var layers = Iso.Layers(V, F, scalar, start: 1.0, step: 2.0);
-        Assert.True(layers.Count >= 3);
     }
 }

@@ -31,6 +31,29 @@ namespace Lugworm.Core.Tests
         }
 
         [Fact]
+        public void PlanSheet_LabelsTheSetCentre_LikeItsOwnCentreRun()
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".xlsx");
+            try
+            {
+                var plan = DoeDesign.Bbd(new[]
+                {
+                    new FactorDef("speed", 10, 20), new FactorDef("height", 2, 4),
+                    new FactorDef("pressure", 1.0, 2.0, 3, 1.2),
+                });
+                DoeExportSnapshot.CapturePlan(plan, new[] { "width" }, path).Export(CancellationToken.None);
+                var sheet = XlsxReader.ReadSheet(path, "DoE_Plan");
+                double Centre(string factor) => double.Parse(
+                    sheet.First(row => row.Length > 3 && row[0] == factor)[2], CultureInfo.InvariantCulture);
+                int centreRun = Array.FindIndex(plan.Coded, row => row.All(v => v == 0));
+                Assert.Equal(1.2, plan.Actual[centreRun][2], 9);
+                Assert.Equal(1.2, Centre("pressure"), 9);
+                Assert.Equal(15, Centre("speed"), 9);
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Fact]
         public void ReportCapture_OwnsRecipeModelNamesGoalsAndSweep()
         {
             string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".xlsx");

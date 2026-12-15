@@ -264,11 +264,11 @@ namespace Lugworm.Core.Duet
             try
             {
                 var state = new LiveMotionState();
-                state.Merge(FirmwareMotionLimits.ParseReply(
+                state.Merge(ParseOwnLimitReply(
                     await SendCodeAsync("M203", ct).ConfigureAwait(false), MotionReplyKind.MaxSpeed));
-                state.Merge(FirmwareMotionLimits.ParseReply(
+                state.Merge(ParseOwnLimitReply(
                     await SendCodeAsync("M201", ct).ConfigureAwait(false), MotionReplyKind.Acceleration));
-                state.Merge(FirmwareMotionLimits.ParseReply(
+                state.Merge(ParseOwnLimitReply(
                     await SendCodeAsync("M566", ct).ConfigureAwait(false), MotionReplyKind.Jerk));
                 return state.HasAnyValue ? state : null;
             }
@@ -277,6 +277,17 @@ namespace Lugworm.Core.Duet
             {
                 return null;
             }
+        }
+
+        // The shared drain hands any reply to the first waiting command, so a reply
+        // that missed its own 2 s wait lands with the next query (an M203 mm/min
+        // line read as M201 accelerations). A reply whose wording names another
+        // kind is left unread; wording that names none keeps the queried kind.
+        static FirmwareMotionLimits ParseOwnLimitReply(string reply, MotionReplyKind kind)
+        {
+            MotionReplyKind seen = FirmwareMotionLimits.GuessReplyKind(reply);
+            if (seen != MotionReplyKind.Unknown && seen != kind) return new FirmwareMotionLimits();
+            return FirmwareMotionLimits.ParseReply(reply, kind);
         }
 
         async Task ProbeLegacyM208Async(CancellationToken ct)

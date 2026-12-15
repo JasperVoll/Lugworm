@@ -890,6 +890,10 @@ namespace Lugworm.Core.Duet
                 lock (_lock)
                 {
                     var m = job.Manifest;
+                    // The destination changed while this pass ran outside the lock:
+                    // SetDestination already reset the job for the new folder, and
+                    // recording the old one would pin the job to it.
+                    if (!string.Equals(m.Destination, destination, StringComparison.Ordinal)) return progressed;
                     m.DestinationDirectory = destDir;
                     m.PrintOffset = newPrint;
                     m.EventsOffset = newEvents;
@@ -922,6 +926,8 @@ namespace Lugworm.Core.Duet
                 lock (_lock)
                 {
                     var m = job.Manifest;
+                    // a failure at a folder the operator has since replaced is not this job's state
+                    if (!string.Equals(m.Destination, destination, StringComparison.Ordinal)) return progressed;
                     if (m.State == LogRetentionState.Syncing)
                     {
                         m.State = LogRetentionState.WaitingToSync;
@@ -1135,6 +1141,10 @@ namespace Lugworm.Core.Duet
                     : _fs.Combine(job.StagingDir, JobLogManifest.PrintFile);
                 length = job.StagedPrint;   // finalisation verified the saved copy against it
             }
+            // The target is deleted before the copy: exporting onto the record itself would
+            // delete the only copy and write back an empty file.
+            if (string.Equals(System.IO.Path.GetFullPath(targetPath), System.IO.Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("cannot export the record of job " + id + " onto itself (" + source + "); pick another file");
             if (!_fs.FileExists(source))
                 throw new InvalidOperationException("the record of job " + id + " is no longer at " + source);
             if (_fs.FileExists(targetPath)) _fs.DeleteFile(targetPath);
@@ -1257,9 +1267,24 @@ namespace Lugworm.Core.Duet
                     if (!alreadyOpen) pending.Add((run.Manifest, "", run.Directory));
                 }
             }
-            var entries = new List<RecentPrintEntry>(pending.Count);
-            foreach (var (manifest, staging, destination) in pending)
+            // Order and cap on the manifests first: the disk is asked about the listed runs
+            // only, never about every past run (the destination is usually a network share).
+            // A run whose archive is missing stays listed with its note, so the disk answer
+            // never changes which runs are listed.
+            var sources = new Dictionary<string, (JobLogManifest Manifest, string Staging, string? Destination)>(StringComparer.Ordinal);
+            var candidates = new List<RecentPrintEntry>(pending.Count);
+            foreach (var run in pending)
             {
+                string id = run.Manifest.Id ?? "";
+                if (sources.ContainsKey(id)) continue;
+                sources[id] = run;
+                candidates.Add(new RecentPrintEntry(id, run.Manifest.JobName, run.Manifest.StartedUtc, null, null,
+                                                    false, null, 0, false, null, run.Manifest.State, null));
+            }
+            var entries = new List<RecentPrintEntry>();
+            foreach (var listed in RecentPrints.Order(candidates, cap))
+            {
+                var (manifest, staging, destination) = sources[listed.Id];
                 bool recorded = manifest.GcodeBytes > 0 && manifest.GcodeSha256.Length > 0;
                 // The archive lives in the staging buffer until the run is saved and in the
                 // destination directory afterwards; a saved run's staging directory is gone.

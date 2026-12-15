@@ -46,7 +46,7 @@ public class RobustnessTests
     public void Zigzag_DegenerateBoundary_ReportsWhy()
     {
         var degenerate = new List<IReadOnlyList<Vec3>> { new List<Vec3> { new(0, 0, 0), new(1, 0, 0) } };
-        var path = Infill.Zigzag(degenerate, 2.0, 0, 0, out string? why);
+        var path = Infill.ZigzagSpans(degenerate, 2.0, 0, 0, out string? why);
         Assert.Empty(path);
         Assert.NotNull(why);
         Assert.Contains("degenerate", why);
@@ -55,7 +55,7 @@ public class RobustnessTests
     [Fact]
     public void Zigzag_ZeroSpacing_ReportsWhy()
     {
-        var path = Infill.Zigzag(new List<IReadOnlyList<Vec3>> { Square(20) }, 0.0, 0, 0, out string? why);
+        var path = Infill.ZigzagSpans(new List<IReadOnlyList<Vec3>> { Square(20) }, 0.0, 0, 0, out string? why);
         Assert.Empty(path);
         Assert.Contains("spacing", why);
     }
@@ -63,8 +63,8 @@ public class RobustnessTests
     [Fact]
     public void Zigzag_ValidBoundary_StillFills()
     {
-        var path = Infill.Zigzag(new List<IReadOnlyList<Vec3>> { Square(20) }, 2.0, 0, 0, out string? why);
-        Assert.True(path.Count > 4);
+        var path = Infill.ZigzagSpans(new List<IReadOnlyList<Vec3>> { Square(20) }, 2.0, 0, 0, out string? why);
+        Assert.True(path.Sum(span => span.Count) > 4);
         Assert.Null(why);
     }
 

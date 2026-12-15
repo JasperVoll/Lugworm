@@ -7,7 +7,7 @@ using Lugworm.Core.Paths;
 
 namespace Lugworm.Core.Slicing
 {
-    /// <summary>Options for <see cref="LayerBuilder"/>'s tagged and flattening builds -
+    /// <summary>Options for <see cref="LayerBuilder"/>'s tagged builds -
     /// replaces the eight positional overloads that used to exist (H2), which differed
     /// only in the presence of wallSpacing/infillSpacing/waveProfile/wave and would have
     /// doubled again for every future option.</summary>
@@ -54,12 +54,8 @@ namespace Lugworm.Core.Slicing
     /// of walls and infill is covered by Core tests.</summary>
     public static class LayerBuilder
     {
-        /// <summary>Walls + infill for one planar layer, flattened to plain point lists;
-        /// every emitted point lies at <see cref="LayerBuildOptions.Level"/>.</summary>
-        public static List<List<Vec3>> Build(IReadOnlyList<IReadOnlyList<Vec3>> perims, LayerBuildOptions options)
-            => BuildTagged(perims, options).Flatten();
-
-        /// <summary>Tagged walls + infill for one planar layer.</summary>
+        /// <summary>Tagged walls + infill for one planar layer; every emitted point lies
+        /// at <see cref="LayerBuildOptions.Level"/>.</summary>
         public static LayerPaths BuildTagged(IReadOnlyList<IReadOnlyList<Vec3>> perims, LayerBuildOptions options)
         {
             double z = options.Level;
@@ -167,15 +163,10 @@ namespace Lugworm.Core.Slicing
             return SeamAnchor.SplitAt(ring, hit.SegmentIndex, hit.T);
         }
 
-        /// <summary>Walls + infill for one conical layer (slice mode 1), flattened to plain
-        /// point lists. `perims` are the printed (inverse-mapped) section rings and
-        /// <see cref="LayerBuildOptions.Level"/> is the planar height they were cut at in
-        /// the sheared frame z' = z + tan(coneAngle)*r about (Cx,Cy) - see
-        /// <see cref="Conical"/>.</summary>
-        public static List<List<Vec3>> BuildConical(IReadOnlyList<IReadOnlyList<Vec3>> perims, LayerBuildOptions options)
-            => BuildConicalTagged(perims, options).Flatten();
-
-        /// <summary>Tagged walls + infill for one conical layer. Walls and infill are 2-D
+        /// <summary>Tagged walls + infill for one conical layer (slice mode 1). `perims` are
+        /// the printed (inverse-mapped) section rings and <see cref="LayerBuildOptions.Level"/>
+        /// is the planar height they were cut at in the sheared frame
+        /// z' = z + tan(coneAngle)*r about (Cx,Cy) - see <see cref="Conical"/>. Walls and infill are 2-D
         /// operations, so they are built in the sheared frame, where the layer IS planar at
         /// <see cref="LayerBuildOptions.Level"/>, and every emitted curve gets the same
         /// inverse map the perimeters received: z = level - tan(coneAngle)*r. Built at the

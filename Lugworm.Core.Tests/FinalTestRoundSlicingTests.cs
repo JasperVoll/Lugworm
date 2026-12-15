@@ -97,7 +97,7 @@ public class FinalTestRoundSlicingTests
     public void Row317_HalfSphere_Adaptive_ThickAtBase_ThinAtTop()
     {
         var (V, F) = Hemisphere(50);
-        var levels = Levels.Adaptive(0, 50, 3.0, 1.0, 3.0, Levels.SlopeFromMesh(V, F));
+        var levels = OverhangAdaptiveLevels.Build(V, F, 0, 50, 3.0, 1.0, 3.0);
         var h = Enumerable.Range(1, levels.Count - 1).Select(i => levels[i] - levels[i - 1]).ToList();
         Assert.True(h.Count >= 10, $"only {levels.Count} layers");
         _out.WriteLine("layer heights: " + string.Join(" ", h.Select(x => x.ToString("0.00"))));
@@ -179,7 +179,7 @@ public class FinalTestRoundSlicingTests
         // only place conical mode is visible on a round object.
         double ang = 20.0 * Math.PI / 180.0, tan = Math.Tan(ang), R = 30.0, spacing = 5.0, level = 40.0;
         var ring = Circle(R, level - tan * R);
-        var curves = LayerBuilder.BuildConical(new[] { ring }, new LayerBuildOptions
+        var curves = LayerBuilder.BuildConicalTagged(new[] { ring }, new LayerBuildOptions
         {
             Level = level,
             WallCount = 2,
@@ -189,7 +189,7 @@ public class FinalTestRoundSlicingTests
             ConeAngleRad = ang,
             Cx = 0,
             Cy = 0,
-        });
+        }).Flatten();
         Assert.True(curves.Count >= 3, $"expected outer wall, inner wall and infill, got {curves.Count} curves");
 
         double worst = 0.0;
@@ -257,9 +257,9 @@ public class FinalTestRoundSlicingTests
     public void Row318_ZeroConeAngle_BuildConical_EqualsPlanarBuild()
     {
         var ring = Circle(30.0, 12.0);
-        var planar = LayerBuilder.Build(new[] { ring },
-            new LayerBuildOptions { Level = 12.0, WallCount = 2, Infill = 1, WallSpacing = 5.0, AngleDeg = 0.0 });
-        var conical = LayerBuilder.BuildConical(new[] { ring }, new LayerBuildOptions
+        var planar = LayerBuilder.BuildTagged(new[] { ring },
+            new LayerBuildOptions { Level = 12.0, WallCount = 2, Infill = 1, WallSpacing = 5.0, AngleDeg = 0.0 }).Flatten();
+        var conical = LayerBuilder.BuildConicalTagged(new[] { ring }, new LayerBuildOptions
         {
             Level = 12.0,
             WallCount = 2,
@@ -269,7 +269,7 @@ public class FinalTestRoundSlicingTests
             ConeAngleRad = 0.0,
             Cx = 0,
             Cy = 0,
-        });
+        }).Flatten();
         Assert.Equal(planar.Count, conical.Count);
         for (int i = 0; i < planar.Count; i++)
         {

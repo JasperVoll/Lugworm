@@ -16,26 +16,6 @@ public class LayerBuilderTests
             new(0, size, z), new(0, 0, z),
         };
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    public void TaggedResult_FlattensToLegacyResult_ForEveryExistingInfillMode(int infill)
-    {
-        var perimeters = new[] { (IReadOnlyList<Vec3>)Square() };
-        var options = new LayerBuildOptions { Level = 2, WallCount = 2, Infill = infill, WallSpacing = 10, AngleDeg = 0.35 };
-
-        var legacy = LayerBuilder.Build(perimeters, options);
-        var tagged = LayerBuilder.BuildTagged(perimeters, options);
-        var flattened = tagged.Flatten();
-
-        Assert.Equal(legacy.Count, flattened.Count);
-        for (int i = 0; i < legacy.Count; i++) AssertPathEqual(legacy[i], flattened[i]);
-        Assert.Equal(2, tagged.Level);
-    }
-
     [Fact]
     public void WallIndices_AscendInward()
     {

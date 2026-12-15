@@ -98,9 +98,9 @@ namespace Lugworm.Core.Robot
             YMax = 0.0,
             CheckEnvelope = true,
             J1Min = -41.1,
-            J1Max = 319.1,
+            J1Max = 295.0,      // board M669 A-41.1:295 B-151.2:-5 (2026-12-10)
             J3Min = -151.2,
-            J3Max = 151.2,
+            J3Max = -5.0,
             J2Min = 0.0,
             J2Max = 400.0,
             HomedArmMode = 1,

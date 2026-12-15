@@ -1,7 +1,7 @@
 # Lugworm release packaging (AUD-REL-001).
 #
-# Candidate mode (default): clean Release build, full tests, allowlisted staging
-# (Rhino 8 multi-target layout: net48/ + net7.0/), PII/debug scans of every staged
+# Candidate mode (default): clean Release build, full tests (.NET and tests/tooling),
+# allowlisted staging (Rhino 8 multi-target layout: net48/ + net7.0/), PII/debug scans of every staged
 # file AND the finished archives, the installable .yak ("yak build --platform win",
 # skipped with a warning when Rhino 8's Yak.exe is absent), then
 # dist/send-Lugworm-<version>.zip carrying that .yak next to the raw payload,
@@ -30,6 +30,15 @@ Set-Location $root
 
 function Fail([string]$msg) { Write-Host "RELEASE FAILED: $msg" -ForegroundColor Red; exit 1 }
 
+# SHA-256 as uppercase hex via .NET: Get-FileHash lives in a module that Windows PowerShell
+# cannot load when it inherits PowerShell 7's PSModulePath (a pwsh prompt or CI step).
+function Get-Sha256([string]$path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($path)
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
+
 # Native dotnet diagnostics otherwise disappear behind Out-Null (and stderr can
 # become a terminating PowerShell error). Keep the gate strict, but retain the
 # complete merged output so an operator can see restore/compiler/test failures.
@@ -43,6 +52,24 @@ function Invoke-Dotnet([string[]]$dotnetArgs, [string]$label) {
         Fail "$label failed (dotnet exit code $exitCode)"
     }
     return $log
+}
+
+# The Python tooling tests gate these scripts, the export allowlist and the scan itself.
+# unittest reports on stderr, which Windows PowerShell turns into a terminating error
+# under 'Stop' once it is redirected: collect it with the preference relaxed.
+function Invoke-ToolingTests {
+    if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+        Fail 'python is not on PATH - the tooling tests (tests/tooling) are part of the release tests'
+    }
+    $ErrorActionPreference = 'Continue'
+    $log = @(& python @('-m', 'unittest', 'discover', '-s', 'tests/tooling') 2>&1)
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        Write-Host '--- tooling tests diagnostics ---' -ForegroundColor Yellow
+        $log | ForEach-Object { Write-Host ([string]$_) }
+        Write-Host '--- end tooling tests diagnostics ---' -ForegroundColor Yellow
+        Fail "tooling tests failed (python exit code $exitCode)"
+    }
 }
 
 # ---- version: single source of truth is <Version> in Lugworm.csproj ----
@@ -80,6 +107,8 @@ if ($warnings) {
 if ($SkipTests -ne 'yes') {
     # Equivalent command: dotnet test Lugworm.sln -c Release --no-build --no-restore
     Invoke-Dotnet @('test', 'Lugworm.sln', '-c', 'Release', '--no-build', '--no-restore', '-m:1') 'Release tests' | Out-Null
+    # Equivalent command: python -m unittest discover -s tests/tooling
+    Invoke-ToolingTests
     Write-Host 'tests green'
 }
 
@@ -137,6 +166,9 @@ foreach ($tfm in 'net48', 'net7.0') {
 }
 Copy-Item (Join-Path $root 'LICENSE') $stage
 Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $stage
+# The bucket-test workbook users fill in to make their pump calibration CSV
+# (docs/reference/pump-extrusion.md section 4); in the stage, so both the .yak and the send zip carry it.
+Copy-Item (Join-Path $root 'Lugworm\Resources\pump_calibration_placeholder.xlsx') (Join-Path $stage 'pump-calibration.xlsx')
 
 # ---- upstream license/notice files of the pinned Skia/OpenTK packages, verbatim ----
 # The root THIRD-PARTY-NOTICES.md names the licenses; the packages' own LICENSE and
@@ -171,11 +203,14 @@ if (-not (Test-Path (Join-Path $licenseDir 'SkiaSharp.NativeAssets.Win32-2.88.6\
 
 # ---- build identity: what produced this package (not a claim of byte-identical rebuilds) ----
 $commit = (& git -C $root rev-parse HEAD).Trim()
+# Candidate mode builds the working tree, dirty or not: the binaries then match no commit.
+# (The source export below is git-archived from HEAD and keeps the plain commit.)
+$buildCommit = if ($dirty) { "$commit-dirty" } else { $commit }
 $sdk = (& dotnet --version).Trim()
 $refs = @(Select-String -Path (Join-Path $root 'Lugworm\Lugworm.csproj'), (Join-Path $root 'Lugworm.Core\Lugworm.Core.csproj') `
             -Pattern 'PackageReference Include="([^"]+)" Version="([^"]+)"' |
           ForEach-Object { "  $($_.Matches[0].Groups[1].Value) $($_.Matches[0].Groups[2].Value)" } | Sort-Object -Unique)
-$buildInfo = @("Lugworm $version", "commit: $commit", "dotnet sdk: $sdk",
+$buildInfo = @("Lugworm $version", "commit: $buildCommit", "dotnet sdk: $sdk",
                "packaged: $(Get-Date -Format o)",
                'note: the assembly build date is the build clock; this source commit and SDK rebuild the same code, not byte-identical binaries',
                'package references (direct; shipped transitive packages such as OpenTK are recorded with hashes in licenses/PROVENANCE.txt):') + $refs
@@ -202,49 +237,9 @@ $manifest += @('- clay', '- ldm', '- paste', '- 3dprinting', '- gcode', '- slice
                         [Text.UTF8Encoding]::new($false))
 
 # ---- PII / debug scan: ASCII AND UTF-16, staged files and later the archives ----
-# Literal terms (escaped): private identifiers that must never ship. The author's name
-# is deliberate attribution (README, CITATION, LICENSE) and is not a term.
-$scanTerms = @('cjv' + '4306', '01_' + 'IDAC', 'Programming\\' + 'IAMLabSlicer', 'Programming\\' + 'Lugworm',
-               'awj' + '19', 'Next' + 'cloud', 'collaborating.' + 'tuhh.de', 'tu-' + 'harburg', 'h5a-' + 'nbk-185')
-# Regex patterns (not escaped): user-profile paths in any spelling (C:\Users, C:\\Users in
-# JSON, C:/Users), private LAN addresses and mDNS names. The 10/8 class is left out: four-part
-# version numbers such as 10.0.26200.0 would match it.
-$scanPatterns = @('[A-Za-z]:[\\/]+Users[\\/]',
-                  '\b192\.168\.\d{1,3}\.\d{1,3}\b',
-                  '\b172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b',
-                  '(?-i)\b[\w-]+\.local\b')
-$debugTerms = @('\bin\' + 'Debug\', '/bin/' + 'Debug/')
-# Allowed: attribution, and the placeholder hosts used by the docs, tooltips and tests
-# (192.168.1.14 in the recorded console clip is a placeholder as well, owner decision 2026-09-23).
-$allowTerms = @('Jasper Vollmert - IDAC', 'Copyright (c) 2026 Jasper Vollmert', 'jasper.vollmert@tuhh.de',
-                '192.168.1.42', '192.168.1.50', '192.168.1.77', '192.168.1.10', '192.168.1.14', '192.168.1.1',
-                'printer.local')
-function Test-Bytes([byte[]]$bytes, [string]$name, [switch]$TextDoc) {
-    foreach ($enc in @([Text.Encoding]::GetEncoding(28591), [Text.Encoding]::Unicode,
-                       [Text.Encoding]::BigEndianUnicode)) {
-        $text = $enc.GetString($bytes)
-        foreach ($allow in $allowTerms) { $text = $text.Replace($allow, '') }
-        foreach ($term in $scanTerms) {
-            if ($text -match [regex]::Escape($term).Replace('\\\\', '\\')) {
-                Fail "PII scan hit '$term' in $name"
-            }
-        }
-        foreach ($pattern in $scanPatterns) {
-            if ($text -match $pattern) {
-                Fail "PII pattern '$pattern' matched '$($Matches[0])' in $name"
-            }
-        }
-        # Debug-path markers catch build output; a Markdown page of the source export may
-        # legitimately describe the bin\Debug folder (RUNNING_IN_VS.md), so text docs skip it.
-        if (-not $TextDoc) {
-            foreach ($term in $debugTerms) {
-                if ($text.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                    Fail "Debug artifact marker '$term' in $name"
-                }
-            }
-        }
-    }
-}
+# The term lists, the allow list and Test-Bytes live in tools/pii-scan.ps1 (shared with
+# tools/publish-source.ps1); extend them there, never delete them.
+. (Join-Path $PSScriptRoot 'pii-scan.ps1')
 $scanFiles = @(Get-ChildItem $stage -Recurse -File)
 $scanFiles += Get-Item (Join-Path $root 'Lugworm\Resources\robot.xml')
 $scanFiles += Get-Item (Join-Path $root 'Lugworm\Resources\Robot_Assembly.3dm')
@@ -253,7 +248,7 @@ foreach ($f in $scanFiles) {
     Test-Bytes ([IO.File]::ReadAllBytes($f.FullName)) $f.Name
 }
 $staged = Get-ChildItem $stage -Recurse -File | ForEach-Object { $_.Extension.ToLowerInvariant() } | Sort-Object -Unique
-$allowedExt = @('.gha', '.dll', '.md', '.yml', '.png', '.txt', '')
+$allowedExt = @('.gha', '.dll', '.md', '.yml', '.png', '.txt', '.xlsx', '')
 foreach ($e in $staged) { if ($e -notin $allowedExt) { Fail "unexpected file type in stage: $e" } }
 Write-Host 'stage scan clean'
 
@@ -353,16 +348,16 @@ Write-Host "source package:  $srcZip (committed content only - internal docs, hi
 # The source export is not a release asset: the public repository carries the code and
 # tools/publish-source.ps1 imports this ZIP into it. Record which commit produced it so
 # the import can refuse a stale export.
-$srcHash = (Get-FileHash $srcZip -Algorithm SHA256).Hash
+$srcHash = Get-Sha256 $srcZip
 $srcRecord = Join-Path $root "dist\SOURCE-EXPORT-$version.txt"
 [IO.File]::WriteAllText($srcRecord, ((@("commit: $commit", "sha256: $srcHash", "file: $(Split-Path $srcZip -Leaf)") -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 Write-Host "source record:   $srcRecord (import with tools/publish-source.ps1)"
 
 # ---- artifact hashes of the release assets, so the release page can name exactly these files ----
-$hashLines = @("Lugworm $version - SHA-256 of the release artifacts (commit $commit)")
+$hashLines = @("Lugworm $version - SHA-256 of the release artifacts (commit $buildCommit)")
 foreach ($artifact in @($zip, $yakDist)) {
     if ($artifact -and (Test-Path $artifact)) {
-        $h = (Get-FileHash $artifact -Algorithm SHA256).Hash
+        $h = Get-Sha256 $artifact
         $hashLines += "$h  $(Split-Path $artifact -Leaf)"
         Write-Host "  $h  $(Split-Path $artifact -Leaf)"
     }

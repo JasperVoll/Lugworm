@@ -87,6 +87,11 @@ namespace Lugworm.Components
             new ParamSpec("checkEnvelope", "cE", "Check targets against the machine's Cartesian axis limits when true. Used by Cartesian machines only", "limits", PType.Boolean).HintBool(true),
             new ParamSpec("elbow", "E", "Fallback SCARA arm mode: 0 = up, 1 = down, overridden by the verified homing configuration", "limits", PType.Integer).Hint(0, 1, 1, 0),
             new ParamSpec("robot", "R", "Robot Definition text for the connected Duet machine (unwired = Potterbot SCARA, Cartesian profiles use firmware axis limits)", "robot", PType.Text),
+            // appended last (saved documents): joint ranges, same names as the Robot Simulation component
+            new ParamSpec("j1Min", "1n", "J1 minimum angle in deg, corresponding to the firmware M669 A range. Used by SCARA machines only", "limits", PType.Number).Hint(-360, 0, -41.1, 1),
+            new ParamSpec("j1Max", "1x", "J1 maximum angle in deg, corresponding to the firmware M669 A range. Used by SCARA machines only", "limits", PType.Number).Hint(0, 360, 295, 1),
+            new ParamSpec("j3Min", "3n", "J3 minimum angle in deg, corresponding to the firmware M669 B range. Used by SCARA machines only", "limits", PType.Number).Hint(-180, 0, -151.2, 1),
+            new ParamSpec("j3Max", "3x", "J3 maximum angle in deg, corresponding to the firmware M669 B range. Used by SCARA machines only", "limits", PType.Number).Hint(-180, 180, -5, 1),
         };
 
         protected override IReadOnlyList<(string, string)> ToggleGroups => new[]
@@ -470,12 +475,14 @@ namespace Lugworm.Components
                 var configuration = session.ArmConfiguration;
                 if (!cartesian && !configuration.Known)
                     throw new DuetException("jog refused: arm configuration is unknown. Complete a verified home first");
+                var confirm = await client.GetSnapshotAsync(false, ct);
                 var plan = JogPlanner.Plan(snap,
                     new JogRequest { Dx = dx, Dy = dy, Dz = dz, FeedMmS = _feed },
                     _lim, _elbow, maxFeedMmS: JogFeedCeiling,
                     notBeforeUtc: _lastCmdSentUtc, maintenanceOverride: armed,
                     sessionConfiguration: cartesian ? (ArmConfiguration?)null : configuration,
-                    mechanism: cartesian ? RobotMechanism.Cartesian : RobotMechanism.Scara);
+                    mechanism: cartesian ? RobotMechanism.Cartesian : RobotMechanism.Scara,
+                    confirmSnapshot: confirm);
                 if (!plan.Ok) throw new DuetException("jog refused: " + plan.RefusalReason);
                 string warn = plan.Warnings.Count > 0 ? "  [" + string.Join(". ", plan.Warnings) + "]" : "";
                 // report the target the way the operator sees it, in the Rhino frame
@@ -522,6 +529,10 @@ namespace Lugworm.Components
             lim.YMin = GetNumber(DA, "yMin", lim.YMin);
             lim.YMax = GetNumber(DA, "yMax", lim.YMax);
             lim.CheckEnvelope = GetBool(DA, "checkEnvelope", lim.CheckEnvelope);
+            lim.J1Min = GetNumber(DA, "j1Min", lim.J1Min);
+            lim.J1Max = GetNumber(DA, "j1Max", lim.J1Max);
+            lim.J3Min = GetNumber(DA, "j3Min", lim.J3Min);
+            lim.J3Max = GetNumber(DA, "j3Max", lim.J3Max);
             lim.HomedArmMode = Lugworm.Robot.RobotModel.Default?.Def.HomedArmMode ?? lim.HomedArmMode;
             var envelopeUnknown = new List<string>();
             if (Cartesian)

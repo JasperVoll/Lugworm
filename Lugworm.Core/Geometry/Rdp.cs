@@ -15,17 +15,25 @@ namespace Lugworm.Core.Geometry
             bool closed = PolylineOps.IsClosed(pts, 1e-6);
             if (closed)
             {
-                var ring = new List<Vec3>(n - 1);
-                for (int i = 0; i < n - 1; i++) ring.Add(pts[i]);
-                var distinct = new List<Vec3>();
-                foreach (var p in ring)
+                // drop only CONSECUTIVE duplicates (and a last point equal to the first):
+                // a ring that touches itself at a vertex visits it twice, and removing the
+                // second visit would add an edge across the inside
+                var distinct = new List<Vec3>(n - 1);
+                for (int i = 0; i < n - 1; i++)
+                    if (distinct.Count == 0 || PolylineOps.Dist(pts[i], distinct[distinct.Count - 1]) > 1e-9)
+                        distinct.Add(pts[i]);
+                while (distinct.Count > 1 && PolylineOps.Dist(distinct[distinct.Count - 1], distinct[0]) <= 1e-9)
+                    distinct.RemoveAt(distinct.Count - 1);
+                // at least 3 distinct positions anywhere in the ring; stop at the third
+                var seen = new List<Vec3>(3);
+                for (int i = 0; i < distinct.Count && seen.Count < 3; i++)
                 {
                     bool duplicate = false;
-                    foreach (var q in distinct)
-                        if (PolylineOps.Dist(p, q) <= 1e-9) { duplicate = true; break; }
-                    if (!duplicate) distinct.Add(p);
+                    foreach (var q in seen)
+                        if (PolylineOps.Dist(distinct[i], q) <= 1e-9) { duplicate = true; break; }
+                    if (!duplicate) seen.Add(distinct[i]);
                 }
-                if (distinct.Count < 3)
+                if (seen.Count < 3)
                     return new List<Vec3>();   // unprintable sliver - caller skips it
                 if (tol <= 0) { distinct.Add(distinct[0]); return distinct; }
                 double cx = 0, cy = 0;

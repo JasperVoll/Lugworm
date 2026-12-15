@@ -328,6 +328,10 @@ namespace Lugworm.Core.Duet
 
         void StartRun(List<PrintLogRecord> emitted, ObjectModelSnapshot snapshot)
         {
+            // Spans describe the current run only: the session's recorder is never Reset,
+            // and its single reader shows the layers of the current retained job.
+            _completedSpans.Clear();
+            _openSpan = null;
             _runOpen = true;
             _jobRun++;
             _jobFile = NonEmpty(snapshot.Job?.FileName);

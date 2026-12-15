@@ -191,6 +191,43 @@ public class RecentPrintsTests
     }
 
     [Fact]
+    public void OnlyTheListedRunsAreLookedUpAtTheDestination()
+    {
+        var fs = new FakeFileSystem();
+        var first = New(fs);
+        first.Recover();
+        first.SetDestination(Dest);
+        first.SetKeepAll(true);
+        var ids = new List<string>();
+        for (int i = 0; i < 14; i++)
+        {
+            _now = T0.AddMinutes(i);
+            ids.Add(first.BeginJob("vase.gcode"));
+            first.ArchiveCurrentJob(Gcode("G28\nG1 X" + i.ToString(CultureInfo.InvariantCulture) + "\n"), "r" + i, Potterbot, false);
+            first.AppendRecord("row1");
+            first.CompleteJob();
+        }
+        for (int i = 0; i < 40 && first.Snapshot().Jobs.Any(j => j.State != LogRetentionState.Saved); i++) first.SyncOnce();
+        Assert.All(first.Snapshot().Jobs, j => Assert.Equal(LogRetentionState.Saved, j.State));
+        // The oldest listed run lost its archive: it stays listed and says so.
+        fs.Files.Remove(Dest + "/" + ids[4] + "/job.gcode");
+
+        var second = New(fs);
+        second.Recover();
+        second.SetDestination(Dest);
+        second.IndexDestination();
+        int before = fs.FileExistsCalls;
+        var runs = second.RecentRuns();
+
+        // The destination is a network share: one probe per listed run, not per past run.
+        Assert.Equal(RecentPrints.DefaultCap, fs.FileExistsCalls - before);
+        Assert.Equal(Enumerable.Range(4, 10).Reverse().Select(i => ids[i]), runs.Select(r => r.Id));
+        Assert.All(runs.Take(9), r => Assert.True(r.ArchiveAvailable));
+        Assert.False(runs[9].ArchiveAvailable);
+        Assert.Contains("no longer on disk", runs[9].ArchiveNote);
+    }
+
+    [Fact]
     public void DiscardingABufferMakesTheArchiveReportItselfGoneRatherThanReprint()
     {
         var fs = new FakeFileSystem();

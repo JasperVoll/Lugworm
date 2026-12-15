@@ -143,6 +143,83 @@ public class GcodeRestartTests
         Assert.Equal(plan.Resume.Y, first.Y, 6);
     }
 
+    /// <summary>Feed is modal across G0/G1: a tail move without its own F must not
+    /// inherit the hop, travel or prime feed of the restart approach.</summary>
+    [Theory]
+    [InlineData(RestartMode.ZHeight, 0.0, 0.0, 0.0)]   // cut at a move start
+    [InlineData(RestartMode.ZHeight, 0.0, 0.0, 2.0)]   // with a prime move
+    [InlineData(RestartMode.Point, 5.0, 0.0, 0.0)]     // split residual move
+    [InlineData(RestartMode.Point, 10.0, 0.0, 2.0)]    // cut at a move end
+    public void Restart_ExtrudingMovesWithoutF_ResumeAtTheSourceFeed(RestartMode mode, double px, double py, double prime)
+    {
+        var lines = new List<string>
+        {
+            "G90",
+            "M83",
+            "G0 X0.000 Y0.000 Z1.000 F3600",
+            "G1 F1200",
+            "G1 X10.000 Y0.000 Z1.000 E1.00000",
+            "G1 X20.000 Y0.000 Z1.000 E1.00000",
+            "G1 X20.000 Y10.000 Z1.000 E1.00000",
+        };
+        var plan = GcodeRestart.Plan(lines, mode, 1.0, 0, new Vec3(px, py, 1),
+                                     new RestartOptions { PrimeE = prime, HopSpeed = 5, RetractSpeed = 2 });
+
+        // replay the modal feed over the restart file: every XY extrusion after the
+        // restart marker must run at the source's 1200 mm/min
+        double feed = 0;
+        bool afterMarker = false;
+        int extrusions = 0;
+        foreach (var raw in plan.Lines)
+        {
+            if (raw.Contains("LUGWORM RESTART")) afterMarker = true;
+            if (raw.TrimStart().StartsWith(";")) continue;
+            var words = raw.Split(' ');
+            foreach (var w in words) if (w.StartsWith("F")) feed = double.Parse(w.Substring(1), System.Globalization.CultureInfo.InvariantCulture);
+            bool xy = words.Any(w => w.StartsWith("X") || w.StartsWith("Y"));
+            bool e = words.Any(w => w.StartsWith("E"));
+            if (afterMarker && words[0] == "G1" && xy && e)
+            {
+                Assert.Equal(1200.0, feed);
+                extrusions++;
+            }
+        }
+        Assert.True(extrusions > 0);
+    }
+
+    /// <summary>The header is replayed verbatim, so a G92 there is in force during the
+    /// approach: the approach must reach the physical resume point from above, not a
+    /// point shifted by the header's workspace offset.</summary>
+    [Fact]
+    public void Restart_HeaderG92Offset_ApproachReachesThePhysicalResumePoint()
+    {
+        var lines = new List<string>
+        {
+            "G90",
+            "M83",
+            "G28",
+            "G92 X10 Y5 Z2",
+            "G0 X10.000 Y5.000 Z3.000 F3600",      // physical (0, 0, 1)
+            "G1 X20.000 Y5.000 Z3.000 F1200 E1.00000",
+            "G1 X20.000 Y15.000 Z3.000 E1.00000",
+        };
+        var plan = GcodeRestart.Plan(lines, RestartMode.ZHeight, 1.0, 0, default);
+        Assert.Equal(new Vec3(0, 0, 1), plan.Resume);
+
+        var moves = Lugworm.Core.Robot.GcodeParser.Parse(plan.Lines).Moves;
+        int firstExtrusion = moves.FindIndex(m => m.Extrude);
+        // the approach never drops below the resume height and ends at the resume point
+        Assert.All(moves.Take(firstExtrusion).Where(m => PolylineOps.Dist(new Vec3(m.StartX, m.StartY, m.StartZ), new Vec3(m.X, m.Y, m.Z)) > 1e-9),
+                   m => Assert.True(m.Z >= 1.0 - 1e-9, $"approach at physical Z {m.Z}"));
+        var arrive = moves[firstExtrusion - 1];
+        Assert.Equal(0.0, arrive.X, 6);
+        Assert.Equal(0.0, arrive.Y, 6);
+        Assert.Equal(1.0, arrive.Z, 6);
+        // and the tail prints the source's physical path
+        Assert.Equal(new Vec3(0, 0, 1), new Vec3(moves[firstExtrusion].StartX, moves[firstExtrusion].StartY, moves[firstExtrusion].StartZ));
+        Assert.Equal(new Vec3(10, 0, 1), new Vec3(moves[firstExtrusion].X, moves[firstExtrusion].Y, moves[firstExtrusion].Z));
+    }
+
     [Fact]
     public void BuilderOutput_RoundTrips_ThroughRestart()
     {

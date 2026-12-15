@@ -22,7 +22,7 @@ public class ParityTests
     {
         var path = Path.Combine(AppContext.BaseDirectory, "fixtures", "foundation.json");
         Assert.True(File.Exists(path), $"fixture missing: {path} - run tests/parity/dump_foundation_fixtures.py");
-        return JsonDocument.Parse(File.ReadAllText(path)).RootElement;
+        return JsonElement.Parse(File.ReadAllText(path));
     }
 
     static Vec3 PtFromJson(JsonElement a)

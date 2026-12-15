@@ -62,7 +62,10 @@ namespace Lugworm.Core.Slicing
             double z = zmin + (first > 0 ? first : 0.5 * hMin);
             if (!Num.Finite(z)) throw new ArgumentOutOfRangeException(nameof(first));
             var levels = new List<double>();
-            while (z < zmax)
+            // Same top-face tolerance as planar slicing: z += h drifts by ulps, and a level
+            // within round-off of zmax is on the top face, not below it.
+            double top = zmax - Levels.TopEps(zmax);
+            while (z < top)
             {
                 if (levels.Count == 100000)
                     throw new InvalidOperationException("Adaptive slicing exceeds 100000 layers; increase hMin or reduce model height.");

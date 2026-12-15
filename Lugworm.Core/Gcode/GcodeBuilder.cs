@@ -558,7 +558,8 @@ namespace Lugworm.Core.Gcode
                 {
                     double est = 0.0;
                     foreach (var ct in contours) est += PolylineOps.ContourLength(ct);
-                    est /= Math.Max(c.PrintSpeed, 1e-6);
+                    // at the branch's own feed: the first layer is already slowed
+                    est /= feed / 60.0;
                     if (est > 0 && est < c.MinLayerTime)
                     {
                         feed = Math.Max(1, (int)Math.Round(feed * est / c.MinLayerTime));

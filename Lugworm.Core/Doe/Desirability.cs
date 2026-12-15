@@ -24,6 +24,7 @@ namespace Lugworm.Core.Doe
         public static Goal Parse(string text, string name, double defLow, double defHigh)
         {
             var g = new Goal { Name = name, Low = defLow, High = defHigh };
+            bool explicitRange = false;
             foreach (var tok in text.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var t = tok.Trim().ToLowerInvariant();
@@ -31,14 +32,21 @@ namespace Lugworm.Core.Doe
                 else if (t == "min" || t == "minimize" || t == "minimise") g.Kind = GoalKind.Minimize;
                 else if (t == "none" || t == "ignore") g.Kind = GoalKind.None;
                 else if (t.StartsWith("target=", StringComparison.Ordinal)) { g.Kind = GoalKind.Target; g.Target = Num(t.Substring(7)); }
-                else if (t.StartsWith("range=", StringComparison.Ordinal)) { g.Kind = GoalKind.Range; ParseRange(t.Substring(6), g); }
+                else if (t.StartsWith("range=", StringComparison.Ordinal)) { g.Kind = GoalKind.Range; ParseRange(t.Substring(6), g); explicitRange = true; }
                 else if (t == "in") { /* connective: "target=7 in 6..8" */ }
-                else if (t.Contains("..")) ParseRange(t.StartsWith("in", StringComparison.Ordinal) ? t.Substring(2) : t, g);
+                else if (t.Contains("..")) { ParseRange(t.StartsWith("in", StringComparison.Ordinal) ? t.Substring(2) : t, g); explicitRange = true; }
                 else if (t.StartsWith("w=", StringComparison.Ordinal)) g.Weight = Num(t.Substring(2));
                 else if (t.StartsWith("s=", StringComparison.Ordinal)) g.S = Num(t.Substring(2));
                 else if (t == "low") { g.Kind = GoalKind.Minimize; }     // factor priors
                 else if (t == "high") { g.Kind = GoalKind.Maximize; }
                 else throw new ArgumentException($"Cannot parse goal token '{tok}' for {name}.");
+            }
+            // default bounds are the observed range; a target outside it would score values
+            // between the target and the nearest observation as 0, so widen them to the target
+            if (g.Kind == GoalKind.Target && !explicitRange)
+            {
+                g.Low = Math.Min(g.Low, g.Target);
+                g.High = Math.Max(g.High, g.Target);
             }
             return g;
         }
@@ -168,14 +176,7 @@ namespace Lugworm.Core.Doe
             long masked = 0, considered = 0;
 
             // effective factor-prior goals get factor bounds as their ramp range
-            var fGoals = factorGoals.Select((g, j) =>
-            {
-                if (g.Kind == GoalKind.None) return g;
-                var c = new Goal { Name = m0.FactorNames[j], Kind = g.Kind, Weight = g.Weight, S = g.S, Target = g.Target };
-                c.Low = double.IsNaN(g.Low) ? lows[j] : g.Low;
-                c.High = double.IsNaN(g.High) ? highs[j] : g.High;
-                return c;
-            }).ToArray();
+            var fGoals = factorGoals.Select((g, j) => BoundedPrior(g, m0.FactorNames[j], lows[j], highs[j])).ToArray();
 
             Func<double[], double> overall = x =>
             {
@@ -406,6 +407,19 @@ namespace Lugworm.Core.Doe
             return res;
         }
 
+        /// <summary>A factor prior with the factor's bounds as its ramp range where the
+        /// prior names none of its own.</summary>
+        static Goal BoundedPrior(Goal g, string name, double low, double high)
+        {
+            if (g.Kind == GoalKind.None) return g;
+            return new Goal
+            {
+                Name = name, Kind = g.Kind, Weight = g.Weight, S = g.S, Target = g.Target,
+                Low = double.IsNaN(g.Low) ? low : g.Low,
+                High = double.IsNaN(g.High) ? high : g.High,
+            };
+        }
+
         public static void CollectReliability(ParetoPoint point, IReadOnlyList<RsmModel> objectives)
         {
             var bands = objectives.Select(model => RsmInference.PredictionInterval(model, point.X)).ToArray();
@@ -488,9 +502,12 @@ namespace Lugworm.Core.Doe
             return (pts[bi], -fv[bi]);
         }
 
-        /// <summary>Readable optimisation report for a GH panel.</summary>
+        /// <summary>Readable optimisation report for a GH panel. Pass the
+        /// <paramref name="lows"/> and <paramref name="highs"/> given to
+        /// <see cref="Optimize"/>, so a prior is described with the bounds it was scored on.</summary>
         public static string Report(DesirabilityResult r, IReadOnlyList<RsmModel> models,
-            IReadOnlyList<Goal> responseGoals, IReadOnlyList<Goal>? factorGoals = null)
+            IReadOnlyList<Goal> responseGoals, IReadOnlyList<Goal>? factorGoals = null,
+            double[]? lows = null, double[]? highs = null)
         {
             if (responseGoals.Count != models.Count)
             {
@@ -507,10 +524,11 @@ namespace Lugworm.Core.Doe
             sb.AppendLine();
             sb.AppendLine("Recommended settings:");
             var m0 = models[0];
+            lows ??= m0.Lows; highs ??= m0.Highs;
             for (int j = 0; j < m0.FactorCount; j++)
             {
                 string prior = factorGoals != null && j < factorGoals.Count && factorGoals[j].Kind != GoalKind.None
-                    ? $"   prior: {factorGoals[j].Describe()}  d={F2(r.DFactors[j])}" : "";
+                    ? $"   prior: {BoundedPrior(factorGoals[j], m0.FactorNames[j], lows[j], highs[j]).Describe()}  d={F2(r.DFactors[j])}" : "";
                 sb.AppendLine(FormattableString.Invariant($"  {m0.FactorNames[j],-24}= {r.XBest[j].ToString("0.####", CultureInfo.InvariantCulture)}{prior}"));
             }
             sb.AppendLine();

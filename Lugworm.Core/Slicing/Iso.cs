@@ -16,37 +16,7 @@ namespace Lugworm.Core.Slicing
                                                double level, double tol = 1e-6)
         {
             var segs = new List<(Vec3, Vec3)>();
-            foreach (var tri in F)
-            {
-                int[] idx = { tri.a, tri.b, tri.c };
-                double[] vals = { scalar[idx[0]] - level, scalar[idx[1]] - level, scalar[idx[2]] - level };
-                var crossing = new List<Vec3>(2);
-                for (int a = 0; a < 3; a++)
-                {
-                    int b = (a + 1) % 3;
-                    double va = vals[a], vb = vals[b];
-                    if ((va <= 0 && 0 < vb) || (vb <= 0 && 0 < va))
-                    {
-                        double t = va / (va - vb);
-                        // snap near-vertex crossings onto the vertex: when the level passes
-                        // (numerically almost) through a vertex, all incident triangles then
-                        // produce bit-identical endpoints, so stitching cannot fragment there.
-                        // 1e-5 (was 1e-7): geodesic fields carry ~1e-6 solver noise relative
-                        // to the level, which produced micro-scrap 2-point rings.
-                        if (t < 1e-5) t = 0.0;
-                        else if (t > 1.0 - 1e-5) t = 1.0;
-                        Vec3 pa = V[idx[a]], pb = V[idx[b]];
-                        crossing.Add(new Vec3(pa.X + t * (pb.X - pa.X),
-                                              pa.Y + t * (pb.Y - pa.Y),
-                                              pa.Z + t * (pb.Z - pa.Z)));
-                    }
-                }
-                // a level passing exactly through a vertex makes both edge-crossings of a
-                // triangle collapse onto that vertex - a zero-length segment that would
-                // stitch into a spurious degenerate "ring". Skip those.
-                if (crossing.Count == 2 && Dist2Sq(crossing[0], crossing[1]) > 1e-18)
-                    segs.Add((crossing[0], crossing[1]));
-            }
+            foreach (var tri in F) AddCrossing(V, tri, scalar, level, segs);
             return JoinSegments(segs, tol < 1e-5 ? 1e-5 : tol);
         }
 
@@ -57,33 +27,43 @@ namespace Lugworm.Core.Slicing
                                               double level, double tol)
         {
             var segs = new List<(Vec3, Vec3)>(faces.Count);
-            for (int fi = 0; fi < faces.Count; fi++)
-            {
-                var tri = F[faces[fi]];
-                int[] idx = { tri.a, tri.b, tri.c };
-                double[] vals = { scalar[idx[0]] - level, scalar[idx[1]] - level, scalar[idx[2]] - level };
-                var crossing = new List<Vec3>(2);
-                for (int a = 0; a < 3; a++)
-                {
-                    int b = (a + 1) % 3;
-                    double va = vals[a], vb = vals[b];
-                    if ((va <= 0 && 0 < vb) || (vb <= 0 && 0 < va))
-                    {
-                        double t = va / (va - vb);
-                        if (t < 1e-5) t = 0.0;
-                        else if (t > 1.0 - 1e-5) t = 1.0;
-                        Vec3 pa = V[idx[a]], pb = V[idx[b]];
-                        crossing.Add(new Vec3(pa.X + t * (pb.X - pa.X),
-                                              pa.Y + t * (pb.Y - pa.Y),
-                                              pa.Z + t * (pb.Z - pa.Z)));
-                    }
-                }
-                if (crossing.Count == 2 && Dist2Sq(crossing[0], crossing[1]) > 1e-18)
-                    segs.Add((crossing[0], crossing[1]));
-            }
+            for (int fi = 0; fi < faces.Count; fi++) AddCrossing(V, F[faces[fi]], scalar, level, segs);
             return JoinSegments(segs, tol < 1e-5 ? 1e-5 : tol);
         }
 
+        /// <summary>Adds the segment where the level crosses one triangle, if any.</summary>
+        static void AddCrossing(IReadOnlyList<Vec3> V, (int a, int b, int c) tri,
+                                IReadOnlyList<double> scalar, double level, List<(Vec3, Vec3)> segs)
+        {
+            int[] idx = { tri.a, tri.b, tri.c };
+            double[] vals = { scalar[idx[0]] - level, scalar[idx[1]] - level, scalar[idx[2]] - level };
+            var crossing = new List<Vec3>(2);
+            for (int a = 0; a < 3; a++)
+            {
+                int b = (a + 1) % 3;
+                double va = vals[a], vb = vals[b];
+                if ((va <= 0 && 0 < vb) || (vb <= 0 && 0 < va))
+                {
+                    double t = va / (va - vb);
+                    // snap near-vertex crossings onto the vertex: when the level passes
+                    // (numerically almost) through a vertex, all incident triangles then
+                    // produce bit-identical endpoints, so stitching cannot fragment there.
+                    // 1e-5 (was 1e-7): geodesic fields carry ~1e-6 solver noise relative
+                    // to the level, which produced micro-scrap 2-point rings.
+                    if (t < 1e-5) t = 0.0;
+                    else if (t > 1.0 - 1e-5) t = 1.0;
+                    Vec3 pa = V[idx[a]], pb = V[idx[b]];
+                    crossing.Add(new Vec3(pa.X + t * (pb.X - pa.X),
+                                          pa.Y + t * (pb.Y - pa.Y),
+                                          pa.Z + t * (pb.Z - pa.Z)));
+                }
+            }
+            // a level passing exactly through a vertex makes both edge-crossings of a
+            // triangle collapse onto that vertex - a zero-length segment that would
+            // stitch into a spurious degenerate "ring". Skip those.
+            if (crossing.Count == 2 && Dist2Sq(crossing[0], crossing[1]) > 1e-18)
+                segs.Add((crossing[0], crossing[1]));
+        }
         /// <summary>Extract planar contours while visiting only faces whose scalar
         /// interval contains the requested level.</summary>
         public static List<List<List<Vec3>>> PlanarContoursAtLevels(
@@ -188,50 +168,6 @@ namespace Lugworm.Core.Slicing
             return polylines;
         }
 
-        /// <summary>Non-planar layer rings at scalar levels start, start+step, ...</summary>
-        public static List<List<List<Vec3>>> Layers(IReadOnlyList<Vec3> V,
-                                                    IReadOnlyList<(int a, int b, int c)> F,
-                                                    IReadOnlyList<double> scalar,
-                                                    double start, double step,
-                                                    double? smin = null, double? smax = null)
-        {
-            if (!(step > 0.0) || double.IsNaN(step) || double.IsInfinity(step))
-                throw new ArgumentException("iso layer step must be finite and > 0", nameof(step));
-            double lo = smin ?? Min(scalar);
-            double hi = smax ?? Max(scalar);
-            // guard band: a level within solver noise of the field max grazes the top
-            // boundary tangentially and shatters into tiny scraps - never a usable layer
-            double guard = 1e-6 * Math.Max(hi - lo, 1.0);
-            var levels = new List<double>();
-            double first = lo + start;
-            if (double.IsNaN(first) || double.IsInfinity(first)) return new List<List<List<Vec3>>>();
-            for (double lv = first; lv < hi - guard && levels.Count < 1000000; lv += step)
-            {
-                levels.Add(lv);
-                if (double.IsInfinity(lv + step)) break;
-            }
-
-            var layers = new List<List<List<Vec3>>>();
-            foreach (var lv in levels)
-            {
-                var rings = Contour(V, F, scalar, lv);
-                // drop point-count degenerates AND micro-scrap rings (total length below
-                // any printable feature - leftovers of near-vertex level crossings)
-                rings.RemoveAll(r => r.Count < 2 || TotalLen(r) < 1e-3);
-                if (rings.Count > 0) layers.Add(rings);
-            }
-            return layers;
-        }
-
-        static double TotalLen(List<Vec3> r)
-        {
-            double s = 0;
-            for (int i = 0; i + 1 < r.Count; i++) s += Math.Sqrt(Dist2Sq(r[i], r[i + 1]));
-            return s;
-        }
-
-        static double Min(IReadOnlyList<double> s) { double m = double.MaxValue; foreach (var v in s) if (v < m) m = v; return m; }
-        static double Max(IReadOnlyList<double> s) { double m = double.MinValue; foreach (var v in s) if (v > m) m = v; return m; }
         static double Dist2Sq(Vec3 a, Vec3 b)
         {
             double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;

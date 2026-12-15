@@ -109,7 +109,7 @@ namespace Lugworm.Core.Duet
             return result;
         }
 
-        static MotionReplyKind GuessReplyKind(string reply)
+        internal static MotionReplyKind GuessReplyKind(string reply)
         {
             string text = (reply ?? "").ToLowerInvariant();
             if (text.Contains("accel")) return MotionReplyKind.Acceleration;

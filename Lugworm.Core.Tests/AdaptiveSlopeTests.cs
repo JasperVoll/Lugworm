@@ -38,23 +38,6 @@ public class AdaptiveSlopeTests
     }
 
     [Fact]
-    public void Dome_ThinLayersOnTop_ThickOnFlank()
-    {
-        var (V, F) = Hemisphere(40);
-        var slope = Levels.SlopeFromMesh(V, F);
-        Assert.True(slope(1.0) > 0.85, $"flank should read steep, got {slope(1.0):0.00}");   // cap ignored
-        Assert.True(slope(39.5) < 0.15, $"top should read flat, got {slope(39.5):0.00}");
-
-        var levels = Levels.Adaptive(0, 40, 1.0, 1.0, 3.0, slope);
-        var h = Enumerable.Range(1, levels.Count - 1).Select(i => levels[i] - levels[i - 1]).ToList();
-        Assert.True(h.First() > 2.5, $"bottom layer {h.First():0.00} should be near hMax");
-        Assert.True(h.Last() < 1.3, $"top layer {h.Last():0.00} should be near hMin");
-        for (int i = 1; i < h.Count; i++)
-            Assert.True(h[i] <= h[i - 1] + 1e-9, $"layer height must not grow toward the top (layer {i})");
-        Assert.True(h.Max() - h.Min() > 1.5, "adaptive produced (almost) uniform layers");
-    }
-
-    [Fact]
     public void Dome_MaximumHeightSpansCrown_StillTapersInsteadOfUsingOneMinimum()
     {
         var (v, f) = Hemisphere(6);
@@ -80,6 +63,7 @@ public class AdaptiveSlopeTests
         Assert.True(heights.First() > 2.5);
         Assert.True(heights.Last() < 1.3);
         for (int i = 1; i < heights.Count; i++) Assert.True(heights[i] <= heights[i - 1] + 1e-8);
+        Assert.True(heights.Max() - heights.Min() > 1.5, "adaptive produced (almost) uniform layers");
     }
 
     [Fact]
@@ -95,7 +79,7 @@ public class AdaptiveSlopeTests
         int c0 = V.Count; V.Add(new Vec3(0, 0, 0)); int c1 = V.Count; V.Add(new Vec3(0, 0, 50));
         for (int i = 0; i < n; i++) { F.Add((c0, (i + 1) % n, i)); F.Add((c1, n + i, n + (i + 1) % n)); }
 
-        var levels = Levels.Adaptive(0, 50, 1.0, 1.0, 3.0, Levels.SlopeFromMesh(V, F));
+        var levels = OverhangAdaptiveLevels.Build(V, F, 0, 50, 1.0, 1.0, 3.0);
         for (int i = 1; i < levels.Count; i++)
             Assert.Equal(3.0, levels[i] - levels[i - 1], 6);
     }

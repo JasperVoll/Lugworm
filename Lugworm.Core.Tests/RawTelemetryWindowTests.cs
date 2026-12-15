@@ -107,6 +107,22 @@ public class RawTelemetryWindowTests
     }
 
     [Fact]
+    public void SustainedTriggersNeverGrowOneCapturePastThePreAndPostWindows()
+    {
+        var captures = new List<RawTelemetryCapture>();
+        var window = new RawTelemetryWindow(captures.Add, capacity: 20, postTriggerRecords: 5);
+        // a trigger every third poll keeps re-extending the post window
+        for (int i = 1; i <= 300; i++)
+        {
+            window.Add(Rec(i));
+            if (i % 3 == 0) window.Trigger("SuspectSpeed", T0.AddSeconds(i));
+        }
+
+        Assert.True(captures.Count > 1);
+        Assert.All(captures, c => Assert.InRange(c.Records.Count, 1, 20 + 5));
+    }
+
+    [Fact]
     public void FlushHandsOverAnIncompleteWindow()
     {
         var captures = new List<RawTelemetryCapture>();

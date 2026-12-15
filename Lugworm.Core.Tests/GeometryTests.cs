@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Lugworm.Core.Geometry;
 using Xunit;
 
@@ -75,6 +76,29 @@ public class GeometryTests
         Assert.Empty(Rdp.Simplify(point, 0.05));
     }
 
+    // A ring that touches itself at a vertex (two lobes meeting at P) visits P twice;
+    // dropping the second visit as a "duplicate" adds an edge across the inside.
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(0.01)]
+    public void Rdp_PinchedClosedRing_KeepsBothVisitsOfTheTouchPoint(double tol)
+    {
+        var p = new Vec3(0, 0, 0);
+        var pinched = new List<Vec3> { p, new(1, 0, 0), new(1, 1, 0), p, new(-1, 0, 0), new(-1, -1, 0), p };
+        var r = Rdp.Simplify(pinched, tol);
+        Assert.Equal(7, r.Count);
+        Assert.True(PolylineOps.Dist(r[0], r[^1]) < 1e-9);   // still closed
+        Assert.Equal(2, r.Take(r.Count - 1).Count(q => PolylineOps.Dist(q, p) < 1e-9));
+        Assert.Equal(0.0, PolylineOps.ContourLength(r) - PolylineOps.ContourLength(pinched), 9);
+    }
+
+    [Fact]
+    public void Rdp_ClosedRingOfTwoAlternatingPoints_ReturnsEmpty()
+    {
+        // consecutive-distinct but only 2 distinct points: still an unprintable sliver
+        var zigzag = new List<Vec3> { new(0, 0, 0), new(10, 0, 0), new(0, 0, 0), new(10, 0, 0), new(0, 0, 0) };
+        Assert.Empty(Rdp.Simplify(zigzag, 0.05));
+    }
     [Fact]
     public void Rdp_SubTolClosedRing_KeptUnsimplified()
     {

@@ -377,7 +377,7 @@ namespace Lugworm.Components
             if (!Finite(p.CornerRadius) || p.CornerRadius < 0) return "cornerRadius must be finite and >= 0";
             if (!Finite(p.HMin) || !Finite(p.HMax) || p.HMin <= 0 || p.HMax < p.HMin)
                 return "adaptive layer-height bounds must be finite, positive, and ordered";
-            if (!Finite(p.ConeAngle) || p.ConeAngle < 0 || p.ConeAngle > 90) return "coneAngle must be within 0..90 degrees";
+            if (!Finite(p.ConeAngle) || p.ConeAngle < 0 || p.ConeAngle >= 90) return "coneAngle must be at least 0 and below 90 degrees";
             if (!Finite(p.NozzleClear) || p.NozzleClear <= 0) return "nozzleClear must be finite and > 0";
             if (!Finite(p.ZigAngle)) return "angle must be finite";
             if (p.Bricklayer)

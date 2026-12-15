@@ -293,6 +293,23 @@ public class GcodeTests
         Assert.Equal(1200, feeds.Last());   // second layer at full speed
     }
 
+    /// <summary>MinLayerTime estimates the layer at the feed it actually prints at:
+    /// the slowed first layer must not be slowed a second time.</summary>
+    [Theory]
+    // 200 mm per layer, PrintSpeed 20, factor 0.5: layer 1 takes 20 s at F600, layer 2 10 s at F1200
+    [InlineData(15.0, 600, 800)]   // layer 1 already long enough; layer 2: 1200 x 10/15
+    [InlineData(30.0, 400, 400)]   // 600 x 20/30 and 1200 x 10/30
+    public void MinLayerTime_EstimatesFromTheLayersOwnFeed(double minLayerTime, int firstFeed, int secondFeed)
+    {
+        var sq = Square().Select(p => new Vec3(p.X * 5, p.Y * 5, p.Z)).ToList();
+        var sq2 = sq.Select(p => new Vec3(p.X, p.Y, p.Z + 1)).ToList();
+        var cfg = BaseCfg(); cfg.FirstLayerSpeedFactor = 0.5; cfg.MinLayerTime = minLayerTime;
+        var r = GcodeBuilder.Build(new[] { AsBranch(sq), AsBranch(sq2) }, cfg);
+        var feeds = r.Lines.Where(l => l.StartsWith("G1 X") && l.Contains(" E")).Select(ParseFeed).ToList();
+        Assert.Equal(firstFeed, feeds.First());
+        Assert.Equal(secondFeed, feeds.Last());
+    }
+
     // ---- per-axis accel/jerk (M201/M566) softened around retraction ----
     [Fact]
     public void Header_EmitsM201AndM566_WhenSet()
